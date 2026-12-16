@@ -684,6 +684,7 @@ export default function App() {
                 notify={flash}
                 onOpenRow={openRow}
                 onOpenMarkup={openMarkup}
+                onOpenPids={() => setView({ kind: "pids" })}
               />
             )}
             {view.kind === "pids" && (

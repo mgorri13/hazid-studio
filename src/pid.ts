@@ -3,20 +3,14 @@ import { isTauri } from "@tauri-apps/api/core";
 import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
 import workerUrl from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
 import * as api from "./api";
+import { markupColor } from "./markup";
 import type { Attachment, Markup, Node } from "./types";
+
+export { MARKUP_COLORS, markupColor } from "./markup";
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
 export const isPdf = (a: Attachment) => a.mime === "application/pdf" || a.name.toLowerCase().endsWith(".pdf");
-
-/** Colours for markups, one per node in node order unless the user picks another. */
-export const MARKUP_COLORS = ["#2563eb", "#dc2626", "#16a34a", "#9333ea", "#ea580c", "#0891b2", "#db2777", "#65a30d"];
-
-export function markupColor(m: Markup, nodes: Node[]): string {
-  if (m.color) return m.color;
-  const i = nodes.findIndex((n) => n.id === m.nodeId);
-  return i === -1 ? "#71717a" : MARKUP_COLORS[i % MARKUP_COLORS.length];
-}
 
 // Outside Tauri (plain `npm run dev`) files picked in the browser are kept here instead.
 const devFiles = new Map<string, ArrayBuffer>();

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { newRow } from "../defaults";
 import { load, store } from "../settings";
 import type { Markup, Node, Row, Study } from "../types";
-import { AttachmentsPanel } from "./AttachmentsPanel";
+import { markupColor } from "../markup";
 import { Worksheet } from "./Worksheet";
 
 interface Props {
@@ -14,15 +14,15 @@ interface Props {
   notify: (text: string) => void;
   onOpenRow: (row: Row) => void;
   onOpenMarkup: (m: Markup) => void;
+  /** Opens the P&ID viewer, to box this node on a drawing. */
+  onOpenPids: () => void;
 }
 
-export function NodeView({ study, node, update, highlightId, notify, onOpenRow, onOpenMarkup }: Props) {
+export function NodeView({ study, node, update, highlightId, notify, onOpenRow, onOpenMarkup, onOpenPids }: Props) {
   const [showChecklist, setShowChecklist] = useState(() => !highlightId && load("panel.checklist", true));
-  const [showFiles, setShowFiles] = useState(() => load("panel.files", true));
   // "" shows every row; a mode shows that mode's rows (and new rows get it).
   const [mode, setMode] = useState("");
   useEffect(() => store("panel.checklist", showChecklist), [showChecklist]);
-  useEffect(() => store("panel.files", showFiles), [showFiles]);
 
   useEffect(() => {
     if (highlightId) document.getElementById(`row-${highlightId}`)?.scrollIntoView({ block: "center" });
@@ -86,23 +86,24 @@ export function NodeView({ study, node, update, highlightId, notify, onOpenRow, 
             {study.modes.length === 0 && <span className="muted">Define operating modes in Study details.</span>}
           </div>
         </div>
-        {markups.length > 0 && (
-          <div className="node-row">
-            <span className="node-row-label">On P&IDs</span>
-            <div className="chips">
-              {markups.map((m) => (
-                <button key={m.id} className="chip pid-chip" title={m.note || "Show on the P&ID"} onClick={() => onOpenMarkup(m)}>
-                  <i style={{ background: m.color }} />
-                  {pidName(m.attachmentId)}
-                  {m.note && <span className="muted"> · {m.note.length > 40 ? `${m.note.slice(0, 40)}…` : m.note}</span>}
-                </button>
-              ))}
-            </div>
+        <div className="node-row">
+          <span className="node-row-label">On P&IDs</span>
+          <div className="chips">
+            {markups.map((m) => (
+              <button key={m.id} className="chip pid-chip" title={m.note || "Show on the P&ID"} onClick={() => onOpenMarkup(m)}>
+                <i style={{ background: markupColor(m, study.nodes) }} />
+                {pidName(m.attachmentId)}
+                {m.note && <span className="muted"> · {m.note.length > 40 ? `${m.note.slice(0, 40)}…` : m.note}</span>}
+              </button>
+            ))}
+            {markups.length === 0 && (
+              <button className="chip" title="Open the P&IDs to box this node on a drawing" onClick={onOpenPids}>
+                Not marked yet · mark on a P&ID
+              </button>
+            )}
           </div>
-        )}
+        </div>
       </div>
-
-      <AttachmentsPanel study={study} node={node} update={update} open={showFiles} onToggle={() => setShowFiles((v) => !v)} />
 
       <section className="checklist-panel">
         <button className="panel-toggle" onClick={() => setShowChecklist((v) => !v)}>
