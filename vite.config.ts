@@ -7,6 +7,8 @@ const host = process.env.TAURI_DEV_HOST;
 // https://vite.dev/config/
 export default defineConfig(() => ({
   plugins: [react()],
+  // The P&ID viewer chunk carries the PDF renderer (pdf.js); it is loaded on demand.
+  build: { chunkSizeWarningLimit: 800 },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //

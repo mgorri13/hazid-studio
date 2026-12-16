@@ -320,9 +320,10 @@ fn matrix_sheet(study: &Study) -> Result<Worksheet, XlsxError> {
 
 /// Safeguards as one cell: a plain line for a single entry, a bulleted list for several.
 fn safeguards_text(items: &[String]) -> String {
-    match items {
+    let items: Vec<&String> = items.iter().filter(|s| !s.trim().is_empty()).collect();
+    match items.as_slice() {
         [] => String::new(),
-        [one] => one.clone(),
+        [one] => one.to_string(),
         many => many.iter().map(|s| format!("• {s}")).collect::<Vec<_>>().join("\n"),
     }
 }

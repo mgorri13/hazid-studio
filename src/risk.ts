@@ -7,7 +7,7 @@ export function riskClass(m: RiskMatrix, l: number | null, s: number | null): Ri
 }
 
 /** Reference ("2.3") for every row id, numbered per node in display order. */
-export function rowRefs(study: Study): Map<string, string> {
+export function rowRefs(study: Pick<Study, "nodes" | "rows">): Map<string, string> {
   const refs = new Map<string, string>();
   study.nodes.forEach((node, ni) => {
     let n = 0;

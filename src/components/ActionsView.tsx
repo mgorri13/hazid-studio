@@ -3,7 +3,15 @@ import { riskClass, rowRefs } from "../risk";
 import { STATUSES, type Row, type Study } from "../types";
 import { RiskBadge, TextCell } from "./fields";
 
-export function ActionsView({ study, update }: { study: Study; update: (fn: (s: Study) => Study) => void }) {
+export function ActionsView({
+  study,
+  update,
+  onOpenRow,
+}: {
+  study: Study;
+  update: (fn: (s: Study) => Study) => void;
+  onOpenRow: (row: Row) => void;
+}) {
   const [filter, setFilter] = useState("All");
   const refs = useMemo(() => rowRefs(study), [study]);
   const nodeName = new Map(study.nodes.map((n) => [n.id, n.name]));
@@ -29,11 +37,15 @@ export function ActionsView({ study, update }: { study: Study; update: (fn: (s: 
           ))}
         </div>
       </div>
-      <p className="muted">Every scenario with a recommendation. Edit recommendations in the node worksheet.</p>
+      <p className="muted">
+        Every scenario with a recommendation, with its automatic action identifier. Edit recommendations in the node worksheet (click
+        the reference).
+      </p>
       <div className="sheet-wrap">
         <table className="sheet">
           <thead>
             <tr>
+              <th className="c-action">Action</th>
               <th className="c-ref">Ref</th>
               <th className="c-gw">Node</th>
               <th>Hazard</th>
@@ -47,8 +59,14 @@ export function ActionsView({ study, update }: { study: Study; update: (fn: (s: 
           <tbody>
             {actions.map((r) => (
               <tr key={r.id}>
-                <td className="c-ref ref">{refs.get(r.id)}</td>
-                <td className="c-gw text">{nodeName.get(r.nodeId)}</td>
+                <td className="c-action ref">{r.actionId}</td>
+                <td className="c-ref ref">
+                  <button className="link-btn inline" title="Open in the worksheet" onClick={() => onOpenRow(r)}>{refs.get(r.id)}</button>
+                </td>
+                <td className="c-gw text">
+                  {nodeName.get(r.nodeId)}
+                  {r.mode && <div className="muted">{r.mode}</div>}
+                </td>
                 <td className="text">{r.hazard}</td>
                 <td className="text">{r.recommendations}</td>
                 <td className="c-owner"><TextCell value={r.owner} onChange={(v) => setRow(r.id, { owner: v })} /></td>

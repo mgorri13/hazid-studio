@@ -110,6 +110,14 @@ export function mergeCategories(target: RiskCategory[], source: RiskCategory[]):
   return result;
 }
 
+export const DEFAULT_MODES = [
+  "Normal operation",
+  "Start-up / shutdown",
+  "Maintenance",
+  "Testing / inspection",
+  "Abnormal / emergency",
+];
+
 export const newStudy = (database: RiskCategory[], matrix: RiskMatrix): Study => ({
   info: {
     title: "",
@@ -127,18 +135,29 @@ export const newStudy = (database: RiskCategory[], matrix: RiskMatrix): Study =>
   categories: copyCategories(database),
   matrix: structuredClone(matrix),
   attachments: [],
+  modes: [...DEFAULT_MODES],
+  markups: [],
+  nextAction: 1,
+  changelog: [],
+  versions: [],
 });
 
-export const newNode = (n: number): Node => ({ id: uid(), name: `Node ${n}`, description: "", drawings: "" });
+export const newNode = (n: number, modes: string[] = []): Node => ({
+  id: uid(),
+  name: `Node ${n}`,
+  description: "",
+  drawings: "",
+  modes,
+});
 
-export const newRow = (nodeId: string, scenario = ""): Row => ({
+export const newRow = (nodeId: string, scenario = "", mode = ""): Row => ({
   id: uid(),
   nodeId,
   scenario,
   hazard: "",
   cause: "",
   consequence: "",
-  safeguards: "",
+  safeguards: [],
   likelihood: null,
   severity: null,
   recommendations: "",
@@ -147,4 +166,6 @@ export const newRow = (nodeId: string, scenario = ""): Row => ({
   owner: "",
   status: "Open",
   comments: "",
+  mode,
+  actionId: "",
 });

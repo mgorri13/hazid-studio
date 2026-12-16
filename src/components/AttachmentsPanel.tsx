@@ -24,10 +24,12 @@ interface Props {
   study: Study;
   node: Node;
   update: (fn: (s: Study) => Study) => void;
+  open: boolean;
+  onToggle: () => void;
 }
 
-export function AttachmentsPanel({ study, node, update }: Props) {
-  const files = study.attachments.filter((a) => a.nodeId === node.id);
+export function AttachmentsPanel({ study, node, update, open, onToggle }: Props) {
+  const files = study.attachments.filter((a) => a.nodeId === node.id && a.kind !== "pid");
   const [dragging, setDragging] = useState(false);
   const [viewing, setViewing] = useState<Attachment | null>(null);
 
@@ -76,19 +78,21 @@ export function AttachmentsPanel({ study, node, update }: Props) {
   const openFile = (a: Attachment) => (isImage(a) ? setViewing(a) : api.openAttachment(a).catch(fail));
 
   return (
-    <section className="attach-panel">
+    <section className={`attach-panel ${open ? "" : "closed"}`}>
       <div className="attach-head">
-        <span className="attach-title">
-          Documents and drawings <span className="muted">{files.length > 0 && files.length}</span>
-        </span>
+        <button className="panel-toggle" onClick={onToggle}>
+          <span>{open ? "▾" : "▸"} Documents and drawings</span>
+          <span className="muted">{files.length > 0 ? `${files.length} file${files.length === 1 ? "" : "s"}` : ""}</span>
+        </button>
         <button className="btn" onClick={async () => attach(await api.pickAttachmentPaths())}>
           Attach files
         </button>
       </div>
 
-      {files.length === 0 ? (
+      {!open ? null : files.length === 0 ? (
         <p className="muted attach-empty">
-          Attach P&IDs, drawings, data sheets or any other document — or drop files onto this window.
+          Attach drawings, data sheets or any other document — or drop files onto this window. P&IDs to mark up go in
+          the P&IDs view.
         </p>
       ) : (
         <div className="attach-grid">

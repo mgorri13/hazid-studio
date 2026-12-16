@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef } from "react";
 import type { Level, RiskClass } from "../types";
+import type { CellAddress } from "./GridText";
 
 /** Borderless textarea that grows with its content, used for worksheet cells. */
 export function TextCell(props: {
@@ -33,6 +34,8 @@ export function LevelSelect(props: {
   value: number | null;
   onChange: (v: number | null) => void;
   title: string;
+  /** Position in the worksheet grid, for keyboard navigation. */
+  cell?: CellAddress;
 }) {
   const current = props.value != null ? props.levels[props.value - 1] : undefined;
   // The closed control shows only the code; the native dropdown underneath lists full labels.
@@ -40,6 +43,9 @@ export function LevelSelect(props: {
     <span className="level-select" title={current ? `${props.title}: ${current.code} — ${current.label}` : props.title}>
       <span className={current ? "" : "placeholder"}>{current?.code ?? "–"}</span>
       <select
+        data-cellid={props.cell?.cellId}
+        data-r={props.cell?.r}
+        data-c={props.cell?.c}
         value={props.value ?? ""}
         onChange={(e) => props.onChange(e.target.value === "" ? null : Number(e.target.value))}
       >

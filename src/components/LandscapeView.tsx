@@ -131,6 +131,7 @@ function RowSummary(props: { study: Study; row: Row; reference: string; onClose:
         <div>
           <div className="muted">
             {props.reference} · {node?.name}
+            {row.mode && ` · ${row.mode}`}
           </div>
           <div className="sum-title">{row.scenario || "No hazardous scenario"}</div>
         </div>
@@ -154,7 +155,7 @@ function RowSummary(props: { study: Study; row: Row; reference: string; onClose:
       {text("Hazard", row.hazard)}
       {text("Cause", row.cause)}
       {text("Consequence", row.consequence)}
-      {text("Existing safeguards", row.safeguards)}
+      {text("Existing safeguards", row.safeguards.filter((x) => x.trim()).map((x) => `• ${x}`).join("\n"))}
       {text("Recommendations", row.recommendations)}
       {row.recommendations.trim() && (
         <div className="sum-field">
