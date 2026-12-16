@@ -6,12 +6,17 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, params};
 
-use crate::model::{Attachment, HazardousScenario, Node, RiskCategory, Row, Study, TeamMember};
+use crate::model::{
+    Attachment, HazardousScenario, Markup, Node, RiskCategory, Row, Study, TeamMember, Version, default_modes,
+    split_safeguards,
+};
 
 /// v1: flat `guidewords` table, `rows.guideword`.
 /// v2: `categories` + `scenarios` tables, `rows.scenario`.
 /// v3: `attachments` table holding node files as blobs.
-pub const SCHEMA_VERSION: i64 = 3;
+/// v4: operating modes (study, nodes, rows), safeguards as a JSON list, action ids, P&IDs
+///     (`attachments.kind`), markups, change log and named versions.
+pub const SCHEMA_VERSION: i64 = 4;
 
 const SCHEMA: &str = "
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -21,7 +26,8 @@ CREATE TABLE team (
 );
 CREATE TABLE nodes (
     id TEXT PRIMARY KEY, position INTEGER NOT NULL,
-    name TEXT NOT NULL, description TEXT NOT NULL, drawings TEXT NOT NULL
+    name TEXT NOT NULL, description TEXT NOT NULL, drawings TEXT NOT NULL,
+    modes TEXT NOT NULL
 );
 CREATE TABLE categories (
     id TEXT PRIMARY KEY, position INTEGER NOT NULL, name TEXT NOT NULL
@@ -37,12 +43,22 @@ CREATE TABLE rows (
     likelihood INTEGER, severity INTEGER,
     recommendations TEXT NOT NULL,
     residual_likelihood INTEGER, residual_severity INTEGER,
-    owner TEXT NOT NULL, status TEXT NOT NULL, comments TEXT NOT NULL
+    owner TEXT NOT NULL, status TEXT NOT NULL, comments TEXT NOT NULL,
+    mode TEXT NOT NULL, action_id TEXT NOT NULL
 );
 CREATE TABLE attachments (
     id TEXT PRIMARY KEY, position INTEGER NOT NULL, node_id TEXT NOT NULL,
     name TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL, added TEXT NOT NULL,
-    data BLOB NOT NULL
+    data BLOB NOT NULL, kind TEXT NOT NULL
+);
+CREATE TABLE markups (
+    id TEXT PRIMARY KEY, position INTEGER NOT NULL, attachment_id TEXT NOT NULL, page INTEGER NOT NULL,
+    node_id TEXT NOT NULL, x REAL NOT NULL, y REAL NOT NULL, w REAL NOT NULL, h REAL NOT NULL,
+    note TEXT NOT NULL, color TEXT NOT NULL
+);
+CREATE TABLE versions (
+    id TEXT PRIMARY KEY, position INTEGER NOT NULL, name TEXT NOT NULL, note TEXT NOT NULL,
+    created TEXT NOT NULL, author TEXT NOT NULL, snapshot TEXT NOT NULL
 );
 ";
 
@@ -112,15 +128,18 @@ fn write_db_inner(path: &Path, study: &Study, blobs: &Path) -> Result<(), Box<dy
         meta.execute(params!["schema_version", SCHEMA_VERSION.to_string()])?;
         meta.execute(params!["info", to_json(&study.info)])?;
         meta.execute(params!["matrix", to_json(&study.matrix)])?;
+        meta.execute(params!["modes", to_json(&study.modes)])?;
+        meta.execute(params!["next_action", study.next_action.to_string()])?;
+        meta.execute(params!["changelog", to_json(&study.changelog)])?;
 
         let mut team = tx.prepare("INSERT INTO team VALUES (?1, ?2, ?3, ?4, ?5)")?;
         for (i, m) in study.team.iter().enumerate() {
             team.execute(params![m.id, i, m.name, m.role, m.organisation])?;
         }
 
-        let mut nodes = tx.prepare("INSERT INTO nodes VALUES (?1, ?2, ?3, ?4, ?5)")?;
+        let mut nodes = tx.prepare("INSERT INTO nodes VALUES (?1, ?2, ?3, ?4, ?5, ?6)")?;
         for (i, n) in study.nodes.iter().enumerate() {
-            nodes.execute(params![n.id, i, n.name, n.description, n.drawings])?;
+            nodes.execute(params![n.id, i, n.name, n.description, n.drawings, to_json(&n.modes)])?;
         }
 
         let mut cats = tx.prepare("INSERT INTO categories VALUES (?1, ?2, ?3)")?;
@@ -133,7 +152,7 @@ fn write_db_inner(path: &Path, study: &Study, blobs: &Path) -> Result<(), Box<dy
         }
 
         let mut rows = tx.prepare(
-            "INSERT INTO rows VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+            "INSERT INTO rows VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
         )?;
         for (i, r) in study.rows.iter().enumerate() {
             rows.execute(params![
@@ -144,7 +163,7 @@ fn write_db_inner(path: &Path, study: &Study, blobs: &Path) -> Result<(), Box<dy
                 r.hazard,
                 r.cause,
                 r.consequence,
-                r.safeguards,
+                to_json(&r.safeguards),
                 r.likelihood,
                 r.severity,
                 r.recommendations,
@@ -152,14 +171,26 @@ fn write_db_inner(path: &Path, study: &Study, blobs: &Path) -> Result<(), Box<dy
                 r.residual_severity,
                 r.owner,
                 r.status,
-                r.comments
+                r.comments,
+                r.mode,
+                r.action_id
             ])?;
         }
 
-        let mut atts = tx.prepare("INSERT INTO attachments VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)")?;
+        let mut atts = tx.prepare("INSERT INTO attachments VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)")?;
         for (i, a) in study.attachments.iter().enumerate() {
             let data = fs::read(blobs.join(&a.id)).map_err(|e| format!("attachment \"{}\" is missing: {e}", a.name))?;
-            atts.execute(params![a.id, i, a.node_id, a.name, a.mime, a.size as i64, a.added, data])?;
+            atts.execute(params![a.id, i, a.node_id, a.name, a.mime, a.size as i64, a.added, data, a.kind])?;
+        }
+
+        let mut marks = tx.prepare("INSERT INTO markups VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)")?;
+        for (i, m) in study.markups.iter().enumerate() {
+            marks.execute(params![m.id, i, m.attachment_id, m.page, m.node_id, m.x, m.y, m.w, m.h, m.note, m.color])?;
+        }
+
+        let mut versions = tx.prepare("INSERT INTO versions VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")?;
+        for (i, v) in study.versions.iter().enumerate() {
+            versions.execute(params![v.id, i, v.name, v.note, v.created, v.author, v.snapshot.to_string()])?;
         }
     }
     tx.commit()?;
@@ -181,6 +212,7 @@ fn read_db(path: &Path, blobs: &Path) -> Result<Study, LoadError> {
     }
     let info = from_json(&meta("info")?)?;
     let matrix = from_json(&meta("matrix")?)?;
+    let v4 = version >= 4;
 
     let team = conn
         .prepare("SELECT id, name, role, organisation FROM team ORDER BY position")?
@@ -189,23 +221,33 @@ fn read_db(path: &Path, blobs: &Path) -> Result<Study, LoadError> {
         })?
         .collect::<Result<_, _>>()?;
 
-    let nodes = conn
-        .prepare("SELECT id, name, description, drawings FROM nodes ORDER BY position")?
+    let modes_col = if v4 { "modes" } else { "'[]'" };
+    let nodes: Vec<(Node, String)> = conn
+        .prepare(&format!("SELECT id, name, description, drawings, {modes_col} FROM nodes ORDER BY position"))?
         .query_map([], |r| {
-            Ok(Node { id: r.get(0)?, name: r.get(1)?, description: r.get(2)?, drawings: r.get(3)? })
+            Ok((
+                Node { id: r.get(0)?, name: r.get(1)?, description: r.get(2)?, drawings: r.get(3)?, modes: Vec::new() },
+                r.get::<_, String>(4)?,
+            ))
         })?
         .collect::<Result<_, _>>()?;
+    let nodes = nodes
+        .into_iter()
+        .map(|(n, modes)| Ok(Node { modes: from_json(&modes)?, ..n }))
+        .collect::<Result<Vec<_>, LoadError>>()?;
 
     let categories = if version >= 2 { read_categories(&conn)? } else { read_v1_guidewords(&conn)? };
     let scenario_col = if version >= 2 { "scenario" } else { "guideword" };
 
-    let rows = conn
+    let extra_cols = if v4 { "mode, action_id" } else { "'', ''" };
+    let rows: Vec<Row> = conn
         .prepare(&format!(
             "SELECT id, node_id, {scenario_col}, hazard, cause, consequence, safeguards, likelihood, severity,
-                    recommendations, residual_likelihood, residual_severity, owner, status, comments
+                    recommendations, residual_likelihood, residual_severity, owner, status, comments, {extra_cols}
              FROM rows ORDER BY position"
         ))?
         .query_map([], |r| {
+            let safeguards: String = r.get(6)?;
             Ok(Row {
                 id: r.get(0)?,
                 node_id: r.get(1)?,
@@ -213,7 +255,12 @@ fn read_db(path: &Path, blobs: &Path) -> Result<Study, LoadError> {
                 hazard: r.get(3)?,
                 cause: r.get(4)?,
                 consequence: r.get(5)?,
-                safeguards: r.get(6)?,
+                // v4 stores a JSON list; earlier versions a free text with one safeguard per line.
+                safeguards: if v4 {
+                    serde_json::from_str(&safeguards).unwrap_or_else(|_| split_safeguards(&safeguards))
+                } else {
+                    split_safeguards(&safeguards)
+                },
                 likelihood: r.get(7)?,
                 severity: r.get(8)?,
                 recommendations: r.get(9)?,
@@ -222,19 +269,83 @@ fn read_db(path: &Path, blobs: &Path) -> Result<Study, LoadError> {
                 owner: r.get(12)?,
                 status: r.get(13)?,
                 comments: r.get(14)?,
+                mode: r.get(15)?,
+                action_id: r.get(16)?,
             })
         })?
         .collect::<Result<_, _>>()?;
 
-    let attachments = if version >= 3 { read_attachments(&conn, blobs)? } else { Vec::new() };
+    let attachments = if version >= 3 { read_attachments(&conn, blobs, v4)? } else { Vec::new() };
 
-    Ok(Study { info, team, nodes, rows, categories, matrix, attachments })
+    let (modes, next_action, changelog, markups, versions) = if v4 {
+        (
+            from_json(&meta("modes")?)?,
+            meta("next_action")?.parse().unwrap_or(1),
+            from_json(&meta("changelog")?)?,
+            read_markups(&conn)?,
+            read_versions(&conn)?,
+        )
+    } else {
+        (default_modes(), 1, Vec::new(), Vec::new(), Vec::new())
+    };
+    let mut study =
+        Study { info, team, nodes, rows, categories, matrix, attachments, modes, markups, next_action, changelog, versions };
+    if !v4 {
+        assign_action_ids(&mut study);
+    }
+    Ok(study)
 }
 
-fn read_attachments(conn: &Connection, blobs: &Path) -> Result<Vec<Attachment>, LoadError> {
+/// Gives every row with a recommendation an action id, in worksheet order (used for older files).
+pub fn assign_action_ids(study: &mut Study) {
+    let order: Vec<usize> = crate::model::row_refs(study).into_iter().map(|(i, _)| i).collect();
+    for i in order {
+        let row = &mut study.rows[i];
+        if row.action_id.is_empty() && !row.recommendations.trim().is_empty() {
+            row.action_id = format!("A-{:03}", study.next_action);
+            study.next_action += 1;
+        }
+    }
+}
+
+fn read_markups(conn: &Connection) -> Result<Vec<Markup>, LoadError> {
+    Ok(conn
+        .prepare("SELECT id, attachment_id, page, node_id, x, y, w, h, note, color FROM markups ORDER BY position")?
+        .query_map([], |r| {
+            Ok(Markup {
+                id: r.get(0)?,
+                attachment_id: r.get(1)?,
+                page: r.get(2)?,
+                node_id: r.get(3)?,
+                x: r.get(4)?,
+                y: r.get(5)?,
+                w: r.get(6)?,
+                h: r.get(7)?,
+                note: r.get(8)?,
+                color: r.get(9)?,
+            })
+        })?
+        .collect::<Result<_, _>>()?)
+}
+
+fn read_versions(conn: &Connection) -> Result<Vec<Version>, LoadError> {
+    let raw: Vec<(String, String, String, String, String, String)> = conn
+        .prepare("SELECT id, name, note, created, author, snapshot FROM versions ORDER BY position")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?
+        .collect::<Result<_, _>>()?;
+    raw.into_iter()
+        .map(|(id, name, note, created, author, snapshot)| {
+            Ok(Version { id, name, note, created, author, snapshot: from_json(&snapshot)? })
+        })
+        .collect()
+}
+
+fn read_attachments(conn: &Connection, blobs: &Path, v4: bool) -> Result<Vec<Attachment>, LoadError> {
     fs::create_dir_all(blobs)?;
-    let mut stmt =
-        conn.prepare("SELECT id, node_id, name, mime, size, added, data FROM attachments ORDER BY position")?;
+    let kind = if v4 { "kind" } else { "''" };
+    let mut stmt = conn.prepare(&format!(
+        "SELECT id, node_id, name, mime, size, added, data, {kind} FROM attachments ORDER BY position"
+    ))?;
     let mut rows = stmt.query([])?;
     let mut out = Vec::new();
     while let Some(r) = rows.next()? {
@@ -245,6 +356,7 @@ fn read_attachments(conn: &Connection, blobs: &Path) -> Result<Vec<Attachment>, 
             mime: r.get(3)?,
             size: r.get::<_, i64>(4)? as u64,
             added: r.get(5)?,
+            kind: r.get(7)?,
         };
         let data: Vec<u8> = r.get(6)?;
         fs::write(blobs.join(&a.id), data)?;

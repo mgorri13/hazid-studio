@@ -22,6 +22,9 @@ fn build(study: &Study) -> Result<Workbook, XlsxError> {
     wb.push_worksheet(actions_sheet(study)?);
     wb.push_worksheet(matrix_sheet(study)?);
     wb.push_worksheet(risk_database_sheet(study)?);
+    if !study.changelog.is_empty() {
+        wb.push_worksheet(changelog_sheet(study)?);
+    }
     Ok(wb)
 }
 
@@ -90,6 +93,7 @@ fn study_sheet(study: &Study) -> Result<Worksheet, XlsxError> {
     ws.set_column_width(1, 70)?;
     ws.set_column_width(2, 30)?;
     ws.set_column_width(3, 40)?;
+    ws.set_column_width(4, 26)?;
 
     let title = if study.info.title.is_empty() { "HAZID Study" } else { &study.info.title };
     ws.write_string_with_format(0, 0, title, &f.title)?;
@@ -127,7 +131,7 @@ fn study_sheet(study: &Study) -> Result<Worksheet, XlsxError> {
     r += 2;
     ws.write_string_with_format(r, 0, "Nodes", &f.label)?;
     r += 1;
-    for (c, name) in ["Node", "Description", "Drawings", "Attachments"].iter().enumerate() {
+    for (c, name) in ["Node", "Description", "Drawings", "Attachments", "Operating modes"].iter().enumerate() {
         ws.write_string_with_format(r, c as u16, *name, &f.header)?;
     }
     for (n, node) in study.nodes.iter().enumerate() {
@@ -138,6 +142,7 @@ fn study_sheet(study: &Study) -> Result<Worksheet, XlsxError> {
         let files: Vec<&str> =
             study.attachments.iter().filter(|a| a.node_id == node.id).map(|a| a.name.as_str()).collect();
         ws.write_string_with_format(r, 3, files.join("\n"), &f.cell)?;
+        ws.write_string_with_format(r, 4, node.modes.join("\n"), &f.cell)?;
     }
     Ok(ws)
 }
@@ -150,6 +155,7 @@ fn worksheet_sheet(study: &Study) -> Result<Worksheet, XlsxError> {
     let cols = [
         ("Ref", 6.0),
         ("Hazardous scenario", 20.0),
+        ("Mode", 14.0),
         ("Hazard", 26.0),
         ("Cause", 30.0),
         ("Consequence", 30.0),
@@ -161,6 +167,7 @@ fn worksheet_sheet(study: &Study) -> Result<Worksheet, XlsxError> {
         ("Res. L", 6.0),
         ("Res. S", 6.0),
         ("Res. risk", 9.0),
+        ("Action", 8.0),
         ("Owner", 14.0),
         ("Status", 11.0),
         ("Comments", 24.0),
@@ -183,22 +190,29 @@ fn worksheet_sheet(study: &Study) -> Result<Worksheet, XlsxError> {
             r += 1;
             let risk = m.class_of(row.likelihood, row.severity);
             let res = m.class_of(row.residual_likelihood, row.residual_severity);
-            ws.write_string_with_format(r, 0, refs.get(&ri).map(String::as_str).unwrap_or(""), &f.center)?;
-            ws.write_string_with_format(r, 1, &row.scenario, &f.cell)?;
-            ws.write_string_with_format(r, 2, &row.hazard, &f.cell)?;
-            ws.write_string_with_format(r, 3, &row.cause, &f.cell)?;
-            ws.write_string_with_format(r, 4, &row.consequence, &f.cell)?;
-            ws.write_string_with_format(r, 5, &row.safeguards, &f.cell)?;
-            ws.write_string_with_format(r, 6, m.likelihood_code(row.likelihood), &f.center)?;
-            ws.write_string_with_format(r, 7, m.severity_code(row.severity), &f.center)?;
-            ws.write_string_with_format(r, 8, risk.map(|c| c.label.as_str()).unwrap_or(""), &f.risk(risk))?;
-            ws.write_string_with_format(r, 9, &row.recommendations, &f.cell)?;
-            ws.write_string_with_format(r, 10, m.likelihood_code(row.residual_likelihood), &f.center)?;
-            ws.write_string_with_format(r, 11, m.severity_code(row.residual_severity), &f.center)?;
-            ws.write_string_with_format(r, 12, res.map(|c| c.label.as_str()).unwrap_or(""), &f.risk(res))?;
-            ws.write_string_with_format(r, 13, &row.owner, &f.cell)?;
-            ws.write_string_with_format(r, 14, &row.status, &f.cell)?;
-            ws.write_string_with_format(r, 15, &row.comments, &f.cell)?;
+            let cells: [(&str, &Format); 17] = [
+                (refs.get(&ri).map(String::as_str).unwrap_or(""), &f.center),
+                (&row.scenario, &f.cell),
+                (&row.mode, &f.cell),
+                (&row.hazard, &f.cell),
+                (&row.cause, &f.cell),
+                (&row.consequence, &f.cell),
+                (&safeguards_text(&row.safeguards), &f.cell),
+                (&m.likelihood_code(row.likelihood), &f.center),
+                (&m.severity_code(row.severity), &f.center),
+                (risk.map(|c| c.label.as_str()).unwrap_or(""), &f.risk(risk)),
+                (&row.recommendations, &f.cell),
+                (&m.likelihood_code(row.residual_likelihood), &f.center),
+                (&m.severity_code(row.residual_severity), &f.center),
+                (res.map(|c| c.label.as_str()).unwrap_or(""), &f.risk(res)),
+                (&row.action_id, &f.center),
+                (&row.owner, &f.cell),
+                (&row.status, &f.cell),
+            ];
+            for (c, (text, format)) in cells.iter().enumerate() {
+                ws.write_string_with_format(r, c as u16, *text, format)?;
+            }
+            ws.write_string_with_format(r, 17, &row.comments, &f.cell)?;
         }
     }
     ws.set_freeze_panes(1, 0)?;
@@ -213,6 +227,7 @@ fn actions_sheet(study: &Study) -> Result<Worksheet, XlsxError> {
     let mut ws = Worksheet::new();
     ws.set_name("Actions")?;
     let cols = [
+        ("Action", 8.0),
         ("Ref", 6.0),
         ("Node", 20.0),
         ("Hazard", 30.0),
@@ -234,14 +249,15 @@ fn actions_sheet(study: &Study) -> Result<Worksheet, XlsxError> {
         let node = study.nodes.iter().find(|n| n.id == row.node_id).map(|n| n.name.as_str()).unwrap_or("");
         let risk = m.class_of(row.likelihood, row.severity);
         let res = m.class_of(row.residual_likelihood, row.residual_severity);
-        ws.write_string_with_format(r, 0, &reference, &f.center)?;
-        ws.write_string_with_format(r, 1, node, &f.cell)?;
-        ws.write_string_with_format(r, 2, &row.hazard, &f.cell)?;
-        ws.write_string_with_format(r, 3, &row.recommendations, &f.cell)?;
-        ws.write_string_with_format(r, 4, &row.owner, &f.cell)?;
-        ws.write_string_with_format(r, 5, &row.status, &f.cell)?;
-        ws.write_string_with_format(r, 6, risk.map(|c| c.label.as_str()).unwrap_or(""), &f.risk(risk))?;
-        ws.write_string_with_format(r, 7, res.map(|c| c.label.as_str()).unwrap_or(""), &f.risk(res))?;
+        ws.write_string_with_format(r, 0, &row.action_id, &f.center)?;
+        ws.write_string_with_format(r, 1, &reference, &f.center)?;
+        ws.write_string_with_format(r, 2, node, &f.cell)?;
+        ws.write_string_with_format(r, 3, &row.hazard, &f.cell)?;
+        ws.write_string_with_format(r, 4, &row.recommendations, &f.cell)?;
+        ws.write_string_with_format(r, 5, &row.owner, &f.cell)?;
+        ws.write_string_with_format(r, 6, &row.status, &f.cell)?;
+        ws.write_string_with_format(r, 7, risk.map(|c| c.label.as_str()).unwrap_or(""), &f.risk(risk))?;
+        ws.write_string_with_format(r, 8, res.map(|c| c.label.as_str()).unwrap_or(""), &f.risk(res))?;
     }
     if r > 0 {
         ws.autofilter(0, 0, r, (cols.len() - 1) as u16)?;
@@ -299,6 +315,33 @@ fn matrix_sheet(study: &Study) -> Result<Worksheet, XlsxError> {
         }
         r += 2;
     }
+    Ok(ws)
+}
+
+/// Safeguards as one cell: a plain line for a single entry, a bulleted list for several.
+fn safeguards_text(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.clone(),
+        many => many.iter().map(|s| format!("• {s}")).collect::<Vec<_>>().join("\n"),
+    }
+}
+
+fn changelog_sheet(study: &Study) -> Result<Worksheet, XlsxError> {
+    let f = Formats::new();
+    let mut ws = Worksheet::new();
+    ws.set_name("Change Log")?;
+    let cols = [("Date", 18.0), ("Author", 16.0), ("Action", 9.0), ("What", 34.0), ("Before", 40.0), ("After", 40.0)];
+    headers(&mut ws, 0, &cols, &f)?;
+    // Newest first, as in the app.
+    for (i, c) in study.changelog.iter().rev().enumerate() {
+        let r = i as u32 + 1;
+        let time = c.time.replace('T', " ").trim_end_matches('Z').chars().take(16).collect::<String>();
+        for (col, text) in [time.as_str(), &c.author, &c.action, &c.target, &c.before, &c.after].iter().enumerate() {
+            ws.write_string_with_format(r, col as u16, *text, &f.cell)?;
+        }
+    }
+    ws.set_freeze_panes(1, 0)?;
     Ok(ws)
 }
 

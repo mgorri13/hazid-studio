@@ -84,7 +84,7 @@ pub fn mime_for(name: &str) -> &'static str {
     }
 }
 
-fn now_iso() -> String {
+pub fn now_iso() -> String {
     // Seconds since the epoch rendered as UTC, without pulling in a date library.
     let secs = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
     let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
@@ -103,7 +103,7 @@ fn now_iso() -> String {
 }
 
 /// Copies files into the store and returns their metadata.
-pub fn add(store: &Path, node_id: &str, paths: &[String]) -> Result<Vec<Attachment>, String> {
+pub fn add(store: &Path, node_id: &str, kind: &str, paths: &[String]) -> Result<Vec<Attachment>, String> {
     paths
         .iter()
         .map(|p| {
@@ -118,9 +118,15 @@ pub fn add(store: &Path, node_id: &str, paths: &[String]) -> Result<Vec<Attachme
                 name,
                 size,
                 added: now_iso(),
+                kind: kind.to_string(),
             })
         })
         .collect()
+}
+
+/// Raw contents of an attachment, e.g. for the P&ID viewer to render a PDF.
+pub fn bytes(store: &Path, id: &str) -> Result<Vec<u8>, String> {
+    fs::read(store.join(id)).map_err(|e| format!("Could not read attachment: {e}"))
 }
 
 pub fn data_url(store: &Path, id: &str, mime: &str) -> Result<String, String> {

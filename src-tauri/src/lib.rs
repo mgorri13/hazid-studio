@@ -3,9 +3,13 @@ mod database;
 mod export;
 mod menu;
 mod model;
+mod recovery;
 mod storage;
 
 use std::path::PathBuf;
+use std::sync::Mutex;
+
+use base64::Engine;
 
 use attachments::Store;
 use model::{Attachment, RiskCategory, RiskMatrix, Study};
@@ -41,8 +45,81 @@ fn reset_attachments(app: AppHandle, store: State<Store>) -> Result<(), String> 
 }
 
 #[tauri::command]
-fn add_attachments(store: State<Store>, node_id: String, paths: Vec<String>) -> Result<Vec<Attachment>, String> {
-    attachments::add(&store.dir(), &node_id, &paths)
+fn add_attachments(
+    store: State<Store>,
+    node_id: String,
+    paths: Vec<String>,
+    kind: Option<String>,
+) -> Result<Vec<Attachment>, String> {
+    attachments::add(&store.dir(), &node_id, kind.as_deref().unwrap_or(""), &paths)
+}
+
+/// Raw bytes of an attachment, delivered to the frontend as an `ArrayBuffer`.
+#[tauri::command]
+fn attachment_bytes(store: State<Store>, id: String) -> Result<tauri::ipc::Response, String> {
+    attachments::bytes(&store.dir(), &id).map(tauri::ipc::Response::new)
+}
+
+/// Writes a `data:` URL (e.g. a marked-up P&ID rendered as PNG) to a file the user chose.
+#[tauri::command]
+fn save_data_url(path: String, data_url: String) -> Result<(), String> {
+    let b64 = data_url.split_once(",").map(|(_, d)| d).ok_or("Invalid image data")?;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(b64).map_err(|e| e.to_string())?;
+    std::fs::write(path, bytes).map_err(|e| format!("Could not save the image: {e}"))
+}
+
+#[tauri::command]
+fn save_recovery(app: AppHandle, store: State<Store>, study: Study, path: Option<String>) -> Result<(), String> {
+    recovery::save(&app, &study, path, &store.dir())
+}
+
+#[tauri::command]
+fn recovery_info(app: AppHandle) -> Result<Option<recovery::RecoveryInfo>, String> {
+    recovery::info(&app)
+}
+
+/// Loads the recovery copy, replacing the attachment store like `load_study`.
+#[tauri::command]
+fn load_recovery(app: AppHandle, store: State<Store>) -> Result<Study, String> {
+    let dir = attachments::new_dir(&app)?;
+    match recovery::load(&app, &dir) {
+        Ok(study) => {
+            store.replace(dir);
+            Ok(study)
+        }
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(dir);
+            Err(e)
+        }
+    }
+}
+
+#[tauri::command]
+fn clear_recovery(app: AppHandle) -> Result<(), String> {
+    recovery::clear(&app)
+}
+
+/// Name of the signed-in OS user, used as the default author in the change log.
+#[tauri::command]
+fn user_name() -> String {
+    std::env::var("USER").or_else(|_| std::env::var("USERNAME")).unwrap_or_default()
+}
+
+/// Rebuilds the native menu with the user's shortcuts (`id` → Tauri accelerator string).
+#[tauri::command]
+fn set_menu_accelerators(
+    app: AppHandle,
+    keys: State<Mutex<menu::Accelerators>>,
+    accelerators: menu::Accelerators,
+) -> Result<(), String> {
+    let mut current = keys.lock().unwrap();
+    if *current == accelerators {
+        return Ok(());
+    }
+    let built = menu::build(&app, &accelerators).map_err(|e| e.to_string())?;
+    app.set_menu(built).map_err(|e| e.to_string())?;
+    *current = accelerators;
+    Ok(())
 }
 
 #[tauri::command]
@@ -98,7 +175,9 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             app.manage(attachments::init(app.handle())?);
-            app.set_menu(menu::build(app.handle())?)?;
+            let keys = menu::defaults();
+            app.set_menu(menu::build(app.handle(), &keys)?)?;
+            app.manage(Mutex::new(keys));
             Ok(())
         })
         // Menu actions are handled in the frontend, which owns the study state.
@@ -118,6 +197,14 @@ pub fn run() {
             attachment_data_url,
             open_attachment,
             export_attachment,
+            attachment_bytes,
+            save_data_url,
+            save_recovery,
+            recovery_info,
+            load_recovery,
+            clear_recovery,
+            user_name,
+            set_menu_accelerators,
             launch_file
         ])
         .run(tauri::generate_context!())
@@ -142,7 +229,7 @@ mod tests {
         let pdf = dir.join("P&ID 001.pdf");
         std::fs::write(&pdf, b"%PDF-1.4 fake").unwrap();
         study.attachments =
-            attachments::add(&blobs, &study.nodes[0].id, &[pdf.to_string_lossy().into_owned()]).unwrap();
+            attachments::add(&blobs, &study.nodes[0].id, "pid", &[pdf.to_string_lossy().into_owned()]).unwrap();
 
         let file = dir.join("example.hazid");
         storage::save(&file, &study, &blobs).unwrap();
@@ -168,6 +255,58 @@ mod tests {
         assert_eq!(study.categories[0].name, "Radiological");
         assert!(study.categories[0].scenarios.iter().any(|s| s.name == "Decay heat"));
         assert_eq!(study.rows[0].scenario, "Decay heat");
+        assert_eq!(study.modes, model::default_modes());
+    }
+
+    #[test]
+    fn upgrades_example_json_and_roundtrips_v4_fields() {
+        let mut study: Study = serde_json::from_str(EXAMPLE).unwrap();
+        // The fixture predates v4: safeguards were a single text.
+        assert_eq!(study.rows[0].safeguards, vec!["Redundant cooling trains", "Level and temperature alarms"]);
+        study.nodes[0].modes = vec!["Maintenance".into()];
+        study.rows[0].mode = "Maintenance".into();
+        storage::assign_action_ids(&mut study);
+        assert_eq!(study.rows[0].action_id, "A-001");
+        study.markups.push(model::Markup {
+            id: "m1".into(),
+            attachment_id: "a1".into(),
+            page: 2,
+            node_id: study.nodes[0].id.clone(),
+            x: 0.1,
+            y: 0.2,
+            w: 0.3,
+            h: 0.25,
+            note: "Pool cooling loop".into(),
+            color: "#2563eb".into(),
+        });
+        study.changelog.push(model::ChangeEntry {
+            id: "c1".into(),
+            time: "2026-12-16T10:00:00Z".into(),
+            author: "MG".into(),
+            action: "edit".into(),
+            target: "Row 1.1 · Hazard".into(),
+            node_id: study.nodes[0].id.clone(),
+            row_id: study.rows[0].id.clone(),
+            field: "hazard".into(),
+            before: "a".into(),
+            after: "b".into(),
+        });
+        study.versions.push(model::Version {
+            id: "v1".into(),
+            name: "Session 1".into(),
+            note: "".into(),
+            created: "2026-12-16T10:00:00Z".into(),
+            author: "MG".into(),
+            snapshot: serde_json::json!({"rows": []}),
+        });
+        let dir = std::env::temp_dir().join(format!("hazid-v4-{}", std::process::id()));
+        let blobs = dir.join("blobs");
+        std::fs::create_dir_all(&blobs).unwrap();
+        let file = dir.join("v4.hazid");
+        storage::save(&file, &study, &blobs).unwrap();
+        let loaded = storage::load(&file, &dir.join("reopened")).unwrap();
+        assert_eq!(serde_json::to_value(&loaded).unwrap(), serde_json::to_value(&study).unwrap());
+        export::excel(&dir.join("v4.xlsx"), &loaded).unwrap();
     }
 
     #[test]
