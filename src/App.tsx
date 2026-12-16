@@ -7,7 +7,7 @@ import * as api from "./api";
 import { KeyMapContext, dispatch, useCommands } from "./bus";
 import { DEFAULT_MATRIX, copyCategories, defaultCategories, mergeCategories, newNode, newStudy } from "./defaults";
 import { relativeTime } from "./history";
-import { hint, loadKeyMap, match, menuAccelerators, saveKeyMap, type KeyMap } from "./keymap";
+import { COMMAND, hint, loadKeyMap, match, menuAccelerators, saveKeyMap, type KeyMap } from "./keymap";
 import * as mx from "./matrix";
 import { loadPreferences, savePreferences, type Preferences } from "./settings";
 import { useStudyStore } from "./store";
@@ -99,9 +99,11 @@ export default function App() {
     setKeymapState(map);
     saveKeyMap(map);
   };
+  // While a new shortcut is being recorded the menu has none, so it cannot swallow the keys.
+  const [recordingKeys, setRecordingKeys] = useState(false);
   useEffect(() => {
-    if (isTauri()) api.setMenuAccelerators(menuAccelerators(keymap)).catch(() => {});
-  }, [keymap]);
+    if (isTauri()) api.setMenuAccelerators(recordingKeys ? {} : menuAccelerators(keymap)).catch(() => {});
+  }, [keymap, recordingKeys]);
 
   // Refreshes "saved 3 min ago".
   useEffect(() => {
@@ -374,7 +376,10 @@ export default function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
-      const id = match(keymapRef.current, e, "global");
+      // Worksheet commands that are also menu items (add row, fill down…) work from anywhere in
+      // the node view, as their menu items do; the worksheet decides what they apply to.
+      const ws = match(keymapRef.current, e, "worksheet");
+      const id = match(keymapRef.current, e, "global") ?? (ws && COMMAND.get(ws)?.menu ? ws : null);
       if (id) {
         e.preventDefault();
         dispatch(id, "key");
@@ -740,7 +745,7 @@ export default function App() {
           </main>
         </div>
 
-        {showShortcuts && <ShortcutsDialog keymap={keymap} onChange={setKeymap} onClose={() => setShowShortcuts(false)} />}
+        {showShortcuts && <ShortcutsDialog keymap={keymap} onChange={setKeymap} onClose={() => setShowShortcuts(false)} onRecording={setRecordingKeys} />}
       </div>
     </KeyMapContext.Provider>
   );

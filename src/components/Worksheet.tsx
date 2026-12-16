@@ -304,7 +304,7 @@ export function Worksheet({ study, node, rows, update, mode, highlightId, notify
   return (
     <div className="sheet-wrap">
       <style>{COLUMN_FOCUS_CSS}</style>
-      <table className="sheet" ref={table} onKeyDown={onKeyDown}>
+      <table className="sheet worksheet" ref={table} onKeyDown={onKeyDown}>
         <thead>
           <tr>
             <th className="c-ref">Ref</th>

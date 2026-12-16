@@ -442,7 +442,8 @@ kbd {
 }
 .ghost-typed { color: transparent; }
 .ghost-rest { color: var(--muted); opacity: 0.75; background: color-mix(in srgb, var(--focus) 12%, transparent); border-radius: 2px; }
-.sheet tr.continued td { border-top-style: dashed; }
+.sheet tr.continued td { border-top: 1px dashed var(--line-strong); }
+.sheet.worksheet { min-width: 2200px; }
 .sheet tr.continued td.same .cell-input, .sheet tr.continued td.same select { color: var(--muted); }
 .cont-mark { margin-left: 4px; color: var(--muted); }
 .also-in {
@@ -484,7 +485,7 @@ kbd {
 .suggest-text mark { background: none; color: inherit; font-weight: 600; text-decoration: underline; text-decoration-color: var(--focus); }
 .suggest-refs { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .suggest-fill {
-  flex-basis: 100%; align-self: flex-start; width: fit-content; margin-top: 2px; padding: 1px 8px; border: 1px solid var(--line-strong);
+  flex-shrink: 0; padding: 1px 8px; border: 1px solid var(--line-strong);
   border-radius: 999px; background: var(--bg); font-size: 11px; cursor: pointer;
 }
 .suggest-fill:hover { border-color: var(--text); }
@@ -600,7 +601,7 @@ kbd {
 .chg { display: flex; align-items: baseline; gap: 12px; padding: 7px 6px; border-bottom: 1px solid var(--line); }
 .chg.clickable { cursor: pointer; }
 .chg.clickable:hover { background: var(--bg-hover); }
-.chg-time { width: 44px; flex-shrink: 0; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.chg-time { width: 64px; white-space: nowrap; flex-shrink: 0; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .chg-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .chg-target { font-weight: 500; }
 .chg-diff { font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }

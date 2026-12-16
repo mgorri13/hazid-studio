@@ -6,13 +6,20 @@ interface Props {
   keymap: KeyMap;
   onChange: (map: KeyMap) => void;
   onClose: () => void;
+  /** Recording a key: the native menu must not take the keys first. */
+  onRecording: (on: boolean) => void;
 }
 
-export function ShortcutsDialog({ keymap, onChange, onClose }: Props) {
+export function ShortcutsDialog({ keymap, onChange, onClose, onRecording }: Props) {
   const [query, setQuery] = useState("");
   // Binding being recorded: command id and index (index = length adds a binding).
   const [recording, setRecording] = useState<{ id: string; index: number } | null>(null);
   const [error, setError] = useState<{ id: string; text: string } | null>(null);
+
+  useEffect(() => {
+    onRecording(!!recording);
+    return () => onRecording(false);
+  }, [recording, onRecording]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

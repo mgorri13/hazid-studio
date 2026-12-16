@@ -8,6 +8,34 @@ The risk database (categories of hazardous scenarios) and the default risk matri
 computer, stored as `risk-database.json` and `risk-matrix.json` in the app data folder (`~/Library/Application Support/com.hazidstudio.app/` on macOS,
 `%APPDATA%\com.hazidstudio.app\` on Windows). Each study keeps its own copy of both inside the `.hazid` file.
 
+## Features
+
+- **Dashboard** (start page): progress, risk profile (current vs residual), open actions, highest risks, coverage of
+  nodes, operating modes and the hazardous-scenario checklist, recent changes.
+- **Worksheet** per node that works like a spreadsheet: <kbd>Tab</kbd>/<kbd>Enter</kbd>/arrow keys move between cells,
+  clicking anywhere in a cell edits it, <kbd>Esc</kbd> reverts the cell, <kbd>Alt</kbd>+<kbd>Enter</kbd> adds a line
+  (or another safeguard).
+  - Several **safeguards** per row.
+  - **Continue hazard** (<kbd>⌘/Ctrl</kbd>+<kbd>⇧</kbd>+<kbd>Enter</kbd>) adds a row below with the same scenario, hazard,
+    cause and consequence; **fill down** (<kbd>⌘/Ctrl</kbd>+<kbd>D</kbd>) copies the cell above.
+  - **Autocomplete** from texts already used in the study, with an inline preview and the rows each suggestion comes
+    from; a hazard can fill the rest of the row from the row it was taken from. Hazards also assessed in other nodes
+    are linked.
+  - **Operating modes** (normal operation, maintenance…): a list per study, the modes assessed per node, a mode per
+    row and mode tabs in the worksheet.
+  - **Automatic action ids** (A-001, A-002…) for every recommendation, never reused.
+- **P&ID viewer** (PDF or image): zoom and pan, box the area of each node and add a note; clicking a box opens that
+  node's worksheet. The marked-up page can be exported as PNG.
+- **Undo/redo** of every edit, a **change log** (who changed what, before → after) and named **versions** that can be
+  compared with the current study and restored.
+- **Autosave** to the study file and a crash-recovery copy of unsaved work.
+- **Keyboard shortcuts** listed and editable from the top bar (⌨, <kbd>⌘/Ctrl</kbd>+<kbd>K</kbd>); menu accelerators
+  follow the user's choices.
+- Collapsible, resizable sidebar (<kbd>⌘/Ctrl</kbd>+<kbd>B</kbd>).
+
+Files from earlier versions open unchanged: safeguards written one per line become separate safeguards, and existing
+recommendations receive action ids.
+
 ## Development
 
 ```bash

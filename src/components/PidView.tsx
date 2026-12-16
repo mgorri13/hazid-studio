@@ -304,7 +304,6 @@ function Viewer({
       nodes: [...s.nodes, node],
       markups: s.markups.map((m) => (m.id === markup.id ? { ...m, nodeId: node.id } : m)),
     }));
-    setArmed(node.id);
     notify(`Created “${node.name}”`);
   };
 

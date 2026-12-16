@@ -80,7 +80,7 @@ export function describeChanges(prev: StudyContent, next: StudyContent): Draft[]
     for (const m of next.team) {
       const old = before.get(m.id);
       if (!old) out.push(entry({ action: "add", target: "Team member", field: `team.${m.id}`, after: m.name }));
-      else if (old !== m) {
+      else if (old !== m && [old.name, old.role, old.organisation].join("|") !== [m.name, m.role, m.organisation].join("|")) {
         const text = (x: typeof m) => [x.name, x.role, x.organisation].filter(Boolean).join(" · ");
         out.push(entry({ action: "edit", target: `Team · ${m.name || old.name || "member"}`, field: `team.${m.id}`, before: text(old), after: text(m) }));
       }
@@ -160,7 +160,8 @@ export function describeChanges(prev: StudyContent, next: StudyContent): Draft[]
       if (!old) out.push(entry({ action: "add", target: `P&ID markup · ${nodeName(m.nodeId)}`, nodeId: m.nodeId, field: `markup.${m.id}`, after: m.note }));
       else if (old.note !== m.note || old.nodeId !== m.nodeId)
         out.push(entry({ action: "edit", target: `P&ID markup · ${nodeName(m.nodeId)}`, nodeId: m.nodeId, field: `markup.${m.id}.note`, before: old.note, after: m.note }));
-      else if (old !== m) out.push(entry({ action: "move", target: `P&ID markup · ${nodeName(m.nodeId)}`, nodeId: m.nodeId, field: `markup.${m.id}.box` }));
+      else if (old.x !== m.x || old.y !== m.y || old.w !== m.w || old.h !== m.h || old.page !== m.page || old.color !== m.color)
+        out.push(entry({ action: "move", target: `P&ID markup · ${nodeName(m.nodeId)}`, nodeId: m.nodeId, field: `markup.${m.id}.box` }));
     }
     for (const m of prev.markups) if (!after.has(m.id)) out.push(entry({ action: "delete", target: `P&ID markup · ${nodeName(m.nodeId)}`, nodeId: m.nodeId, field: `markup.${m.id}`, before: m.note }));
   }
@@ -168,8 +169,10 @@ export function describeChanges(prev: StudyContent, next: StudyContent): Draft[]
   if (prev.modes !== next.modes && prev.modes.join("|") !== next.modes.join("|")) {
     out.push(entry({ action: "edit", target: "Operating modes", field: "modes", before: prev.modes.join(", "), after: next.modes.join(", ") }));
   }
-  if (prev.categories !== next.categories) out.push(entry({ action: "edit", target: "Study risk database", field: "categories" }));
-  if (prev.matrix !== next.matrix) out.push(entry({ action: "edit", target: "Study risk matrix", field: "matrix" }));
+  // Compared by value: versions hold copies, so equal content can be a different object.
+  const differ = (a: unknown, b: unknown) => a !== b && JSON.stringify(a) !== JSON.stringify(b);
+  if (differ(prev.categories, next.categories)) out.push(entry({ action: "edit", target: "Study risk database", field: "categories" }));
+  if (differ(prev.matrix, next.matrix)) out.push(entry({ action: "edit", target: "Study risk matrix", field: "matrix" }));
   return out;
 }
 
