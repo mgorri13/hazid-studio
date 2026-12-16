@@ -1,0 +1,102 @@
+# Builds the installers on GitHub's Windows and macOS servers and publishes them as one GitHub release.
+# Run it from the Actions tab ("Run workflow") or by pushing a tag such as v0.3.0.
+# The release tag comes from "version" in src-tauri/tauri.conf.json.
+name: Release
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  # Creates the release first, so the two builds below only upload to it and never race to create it.
+  release:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: version
+        run: echo "version=$(node -p "require('./src-tauri/tauri.conf.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Create the release if it does not exist
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          gh release view "v${VERSION}" >/dev/null 2>&1 || gh release create "v${VERSION}" \
+            --target "${GITHUB_SHA}" --title "HAZID Studio v${VERSION}" --notes "$(cat <<'NOTES'
+          Downloads:
+
+          **macOS** (Apple Silicon and Intel)
+          - `HAZID.Studio_*_universal.dmg` — open it and drag HAZID Studio to Applications.
+            The app is not signed by Apple: the first time, right-click the app → Open → Open
+            (or System Settings → Privacy & Security → Open Anyway).
+
+          **Windows**
+          - `*_x64-setup.exe` — installer for the current user, no admin rights needed
+          - `*_x64_en-US.msi` — installer for IT deployment (per-machine)
+          - `HAZID-Studio-portable.exe` — runs without installing (needs Microsoft Edge WebView2, included in Windows 11)
+
+          Builds are not code-signed, so Windows SmartScreen will warn on first run.
+          NOTES
+          )"
+
+  build:
+    needs: release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            args: ""
+          - os: macos-latest
+            args: "--target universal-apple-darwin"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.os == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - run: npm ci
+
+      # The Rust tests embed the built frontend, so build it first.
+      - name: Test
+        shell: bash
+        run: |
+          npm run build
+          cd src-tauri && cargo test
+
+      - name: Build installers and upload them to the release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: v__VERSION__
+          releaseName: HAZID Studio v__VERSION__
+          releaseDraft: false
+          prerelease: false
+          args: ${{ matrix.args }}
+
+      - name: Upload portable executable
+        if: matrix.os == 'windows-latest'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.release.outputs.version }}
+        run: |
+          cp src-tauri/target/release/hazid-studio.exe HAZID-Studio-portable.exe
+          gh release upload "v${VERSION}" HAZID-Studio-portable.exe --clobber

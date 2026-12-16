@@ -51,11 +51,15 @@ npm run tauri build
 
 Installers are written to `src-tauri/target/release/bundle/`. Builds are currently unsigned.
 
-### Windows
+### Installers from GitHub
 
-Windows installers are built by GitHub Actions (`.github/workflows/windows-release.yml`). To publish a new version:
-bump `version` in `src-tauri/tauri.conf.json`, push, then run the **Windows release** workflow from the Actions tab
-(or push a tag `vX.Y.Z`). The release contains an `.msi`, a per-user `-setup.exe` and a portable `.exe`.
+Windows and macOS installers are built by GitHub Actions (`.github/workflows/release.yml`) and published as a GitHub
+release. To publish a new version: bump `version` in `src-tauri/tauri.conf.json` (and `package.json`,
+`src-tauri/Cargo.toml`), push, then push a tag `vX.Y.Z` (or run the **Release** workflow from the Actions tab).
+
+- **macOS**: a universal `.dmg` (Apple Silicon and Intel). The app is not signed by Apple, so the first time it is
+  opened with right-click → Open.
+- **Windows**: an `.msi`, a per-user `-setup.exe` and a portable `.exe`.
 
 ## License
 
