@@ -5,6 +5,7 @@ mod menu;
 mod model;
 mod recovery;
 mod storage;
+mod upgrade;
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -217,9 +218,16 @@ mod tests {
 
     const EXAMPLE: &str = include_str!("../tests-fixtures/example-study.json");
 
+    /// The fixture predates v5 (texts and safeguard lists), so it goes through the upgrade.
+    fn example() -> Study {
+        let mut v: serde_json::Value = serde_json::from_str(EXAMPLE).unwrap();
+        assert!(upgrade::upgrade_json(&mut v).unwrap());
+        serde_json::from_value(v).unwrap()
+    }
+
     #[test]
     fn save_load_roundtrip_and_export() {
-        let study: Study = serde_json::from_str(EXAMPLE).unwrap();
+        let study = example();
         let dir = std::env::temp_dir().join(format!("hazid-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
 
@@ -256,13 +264,19 @@ mod tests {
         assert!(study.categories[0].scenarios.iter().any(|s| s.name == "Decay heat"));
         assert_eq!(study.rows[0].scenario, "Decay heat");
         assert_eq!(study.modes, model::default_modes());
+        // Texts became coded items.
+        assert!(study.items.iter().any(|i| i.code == "H-001"));
+        assert!(study.rows.iter().all(|r| r.hazard_id.is_empty() || study.item(&r.hazard_id).is_some()));
     }
 
     #[test]
-    fn upgrades_example_json_and_roundtrips_v4_fields() {
-        let mut study: Study = serde_json::from_str(EXAMPLE).unwrap();
-        // The fixture predates v4: safeguards were a single text.
-        assert_eq!(study.rows[0].safeguards, vec!["Redundant cooling trains", "Level and temperature alarms"]);
+    fn upgrades_example_json_and_roundtrips_new_fields() {
+        let mut study = example();
+        // The fixture's first row had two safeguards in one text: now two lines with one coded safeguard each.
+        let sg = |i: usize| study.item_text(&study.rows[i].safeguard_id).to_string();
+        assert_eq!((sg(0).as_str(), sg(1).as_str()), ("Redundant cooling trains", "Level and temperature alarms"));
+        assert_eq!(study.rows[0].hazard_id, study.rows[1].hazard_id);
+        assert_eq!(study.item_code(&study.rows[1].safeguard_id), "SG-002");
         study.nodes[0].modes = vec!["Maintenance".into()];
         study.rows[0].mode = "Maintenance".into();
         storage::assign_action_ids(&mut study);
@@ -297,7 +311,9 @@ mod tests {
             note: "".into(),
             created: "2026-12-16T10:00:00Z".into(),
             author: "MG".into(),
-            snapshot: serde_json::json!({"rows": []}),
+            // A snapshot in the pre-v5 layout, as v4 files hold.
+            snapshot: serde_json::json!({"nodes": [], "rows": [{"id": "x", "nodeId": "n", "hazard": "Fire", "safeguards": ["Sprinklers"],
+                "likelihood": null, "severity": null, "residualLikelihood": null, "residualSeverity": null}]}),
         });
         let dir = std::env::temp_dir().join(format!("hazid-v4-{}", std::process::id()));
         let blobs = dir.join("blobs");
@@ -307,6 +323,13 @@ mod tests {
         let loaded = storage::load(&file, &dir.join("reopened")).unwrap();
         assert_eq!(serde_json::to_value(&loaded).unwrap(), serde_json::to_value(&study).unwrap());
         export::excel(&dir.join("v4.xlsx"), &loaded).unwrap();
+
+        // Version snapshots of old files are upgraded too.
+        let mut snap = study.versions[0].snapshot.clone();
+        assert!(upgrade::upgrade_json(&mut snap).unwrap());
+        assert_eq!(snap["items"][0]["code"], "H-001");
+        assert_eq!(snap["rows"][0]["safeguardId"], snap["items"][1]["id"]);
+        assert!(!upgrade::upgrade_json(&mut snap).unwrap(), "upgrading twice changes nothing");
     }
 
     #[test]
@@ -317,3 +340,4 @@ mod tests {
         assert!(storage::load(&file, &blobs).unwrap_err().contains("not a valid .hazid file"));
     }
 }
+

@@ -3,7 +3,7 @@ use std::path::Path;
 
 use rust_xlsxwriter::{Color, Format, FormatAlign, FormatBorder, Workbook, Worksheet, XlsxError};
 
-use crate::model::{RiskClass, Study, row_refs};
+use crate::model::{RiskClass, Row, Study, row_refs};
 
 const HEADER_BG: u32 = 0x1F2937;
 const NODE_BG: u32 = 0xF3F4F6;
@@ -20,6 +20,9 @@ fn build(study: &Study) -> Result<Workbook, XlsxError> {
     wb.push_worksheet(study_sheet(study)?);
     wb.push_worksheet(worksheet_sheet(study)?);
     wb.push_worksheet(actions_sheet(study)?);
+    for (kind, title) in [("safeguard", "Safeguards"), ("consequence", "Consequences"), ("cause", "Causes"), ("hazard", "Hazards")] {
+        wb.push_worksheet(register_sheet(study, kind, title)?);
+    }
     wb.push_worksheet(matrix_sheet(study)?);
     wb.push_worksheet(risk_database_sheet(study)?);
     if !study.changelog.is_empty() {
@@ -147,6 +150,28 @@ fn study_sheet(study: &Study) -> Result<Worksheet, XlsxError> {
     Ok(ws)
 }
 
+/// Start of each group of consecutive lines that share a hazard (level 0), a cause (1) or a
+/// consequence (2), as the worksheet shows them: `starts[level][i]` is true when line `i` opens a
+/// new group. Same rule as the app (`src/groups.ts`).
+fn group_starts(rows: &[&Row]) -> [Vec<bool>; 3] {
+    let mut starts = [vec![true; rows.len()], vec![true; rows.len()], vec![true; rows.len()]];
+    for i in 1..rows.len() {
+        let (a, b) = (rows[i - 1], rows[i]);
+        let h = !b.hazard_id.is_empty() && a.hazard_id == b.hazard_id && a.scenario == b.scenario && a.mode == b.mode;
+        let c = h && !b.cause_id.is_empty() && a.cause_id == b.cause_id;
+        let q = c && !b.consequence_id.is_empty() && a.consequence_id == b.consequence_id;
+        starts[0][i] = !h;
+        starts[1][i] = !c;
+        starts[2][i] = !q;
+    }
+    starts
+}
+
+/// Rows of a node in worksheet order.
+fn node_rows<'a>(study: &'a Study, node_id: &str) -> Vec<(usize, &'a Row)> {
+    study.rows.iter().enumerate().filter(|(_, r)| r.node_id == node_id).collect()
+}
+
 fn worksheet_sheet(study: &Study) -> Result<Worksheet, XlsxError> {
     let f = Formats::new();
     let m = &study.matrix;
@@ -154,24 +179,35 @@ fn worksheet_sheet(study: &Study) -> Result<Worksheet, XlsxError> {
     ws.set_name("HAZID Worksheet")?;
     let cols = [
         ("Ref", 6.0),
-        ("Hazardous scenario", 20.0),
-        ("Mode", 14.0),
-        ("Hazard", 26.0),
-        ("Cause", 30.0),
-        ("Consequence", 30.0),
-        ("Existing safeguards", 30.0),
+        ("Hazardous scenario", 18.0),
+        ("Mode", 13.0),
+        ("Hazard ID", 8.0),
+        ("Hazard", 24.0),
+        ("Cause ID", 8.0),
+        ("Cause", 26.0),
+        ("Consequence ID", 9.0),
+        ("Consequence", 26.0),
         ("L", 5.0),
         ("S", 5.0),
         ("Risk", 9.0),
-        ("Recommendations", 32.0),
+        ("Safeguard ID", 9.0),
+        ("Safeguard", 28.0),
         ("Res. L", 6.0),
         ("Res. S", 6.0),
         ("Res. risk", 9.0),
+        ("Recommendations", 30.0),
         ("Action", 8.0),
         ("Owner", 14.0),
         ("Status", 11.0),
         ("Comments", 24.0),
     ];
+    // Columns merged over each group level: hazard, cause, consequence (with its initial risk).
+    let level_of = |c: usize| match c {
+        1..=4 => Some(0),
+        5 | 6 => Some(1),
+        7..=11 => Some(2),
+        _ => None,
+    };
     headers(&mut ws, 0, &cols, &f)?;
     let last_col = (cols.len() - 1) as u16;
 
@@ -186,38 +222,131 @@ fn worksheet_sheet(study: &Study) -> Result<Worksheet, XlsxError> {
         };
         ws.merge_range(r, 0, r, last_col, &title, &f.node)?;
 
-        for (ri, row) in study.rows.iter().enumerate().filter(|(_, x)| x.node_id == node.id) {
-            r += 1;
+        let lines = node_rows(study, &node.id);
+        let only: Vec<&Row> = lines.iter().map(|(_, x)| *x).collect();
+        let starts = group_starts(&only);
+        let first = r + 1;
+        for (li, (ri, row)) in lines.iter().enumerate() {
+            let at = first + li as u32;
             let risk = m.class_of(row.likelihood, row.severity);
             let res = m.class_of(row.residual_likelihood, row.residual_severity);
-            let cells: [(&str, &Format); 17] = [
-                (refs.get(&ri).map(String::as_str).unwrap_or(""), &f.center),
-                (&row.scenario, &f.cell),
-                (&row.mode, &f.cell),
-                (&row.hazard, &f.cell),
-                (&row.cause, &f.cell),
-                (&row.consequence, &f.cell),
-                (&safeguards_text(&row.safeguards), &f.cell),
-                (&m.likelihood_code(row.likelihood), &f.center),
-                (&m.severity_code(row.severity), &f.center),
-                (risk.map(|c| c.label.as_str()).unwrap_or(""), &f.risk(risk)),
-                (&row.recommendations, &f.cell),
-                (&m.likelihood_code(row.residual_likelihood), &f.center),
-                (&m.severity_code(row.residual_severity), &f.center),
-                (res.map(|c| c.label.as_str()).unwrap_or(""), &f.risk(res)),
-                (&row.action_id, &f.center),
-                (&row.owner, &f.cell),
-                (&row.status, &f.cell),
+            let cells: Vec<(String, Format)> = vec![
+                (refs.get(ri).cloned().unwrap_or_default(), f.center.clone()),
+                (row.scenario.clone(), f.cell.clone()),
+                (row.mode.clone(), f.cell.clone()),
+                (study.item_code(&row.hazard_id).into(), f.center.clone()),
+                (study.item_text(&row.hazard_id).into(), f.cell.clone()),
+                (study.item_code(&row.cause_id).into(), f.center.clone()),
+                (study.item_text(&row.cause_id).into(), f.cell.clone()),
+                (study.item_code(&row.consequence_id).into(), f.center.clone()),
+                (study.item_text(&row.consequence_id).into(), f.cell.clone()),
+                (m.likelihood_code(row.likelihood), f.center.clone()),
+                (m.severity_code(row.severity), f.center.clone()),
+                (risk.map(|c| c.label.clone()).unwrap_or_default(), f.risk(risk)),
+                (study.item_code(&row.safeguard_id).into(), f.center.clone()),
+                (study.item_text(&row.safeguard_id).into(), f.cell.clone()),
+                (m.likelihood_code(row.residual_likelihood), f.center.clone()),
+                (m.severity_code(row.residual_severity), f.center.clone()),
+                (res.map(|c| c.label.clone()).unwrap_or_default(), f.risk(res)),
+                (row.recommendations.clone(), f.cell.clone()),
+                (row.action_id.clone(), f.center.clone()),
+                (row.owner.clone(), f.cell.clone()),
+                (row.status.clone(), f.cell.clone()),
+                (row.comments.clone(), f.cell.clone()),
             ];
             for (c, (text, format)) in cells.iter().enumerate() {
-                ws.write_string_with_format(r, c as u16, *text, format)?;
+                match level_of(c) {
+                    // Grouped columns: written once per group, merged over its lines.
+                    Some(level) => {
+                        if !starts[level][li] {
+                            continue;
+                        }
+                        let span = (li + 1..lines.len()).take_while(|&k| !starts[level][k]).count() as u32;
+                        if span == 0 {
+                            ws.write_string_with_format(at, c as u16, text, format)?;
+                        } else {
+                            ws.merge_range(at, c as u16, at + span, c as u16, text, format)?;
+                        }
+                    }
+                    None => {
+                        ws.write_string_with_format(at, c as u16, text, format)?;
+                    }
+                }
             }
-            ws.write_string_with_format(r, 17, &row.comments, &f.cell)?;
         }
+        r += lines.len() as u32;
     }
     ws.set_freeze_panes(1, 0)?;
     ws.set_landscape();
     ws.set_repeat_rows(0, 0)?;
+    Ok(ws)
+}
+
+/// One sheet per kind of item: where each coded hazard, cause, consequence or safeguard is used.
+fn register_sheet(study: &Study, kind: &str, title: &str) -> Result<Worksheet, XlsxError> {
+    let f = Formats::new();
+    let m = &study.matrix;
+    let mut ws = Worksheet::new();
+    ws.set_name(title)?;
+    let refs: HashMap<usize, String> = row_refs(study).into_iter().collect();
+    let kinds: Vec<(&str, &str)> = [("hazard", "Hazards"), ("cause", "Causes"), ("consequence", "Consequences"), ("safeguard", "Safeguards")]
+        .into_iter()
+        .filter(|(k, _)| *k != kind)
+        .collect();
+    let mut cols: Vec<(&str, f64)> = vec![("Code", 9.0), (title.trim_end_matches('s'), 40.0), ("Lines", 7.0)];
+    cols.extend(kinds.iter().map(|(_, label)| (*label, 13.0)));
+    cols.extend([("Nodes", 26.0), ("Highest initial risk", 12.0), ("References", 30.0)]);
+    headers(&mut ws, 0, &cols, &f)?;
+
+    let id_of = |row: &Row, k: &str| -> String {
+        match k {
+            "hazard" => row.hazard_id.clone(),
+            "cause" => row.cause_id.clone(),
+            "consequence" => row.consequence_id.clone(),
+            _ => row.safeguard_id.clone(),
+        }
+    };
+    let rank = |c: Option<&RiskClass>| c.and_then(|c| m.classes.iter().position(|x| x.code == c.code));
+    let mut r = 0u32;
+    for item in study.items.iter().filter(|i| i.kind == kind) {
+        let used: Vec<(usize, &Row)> = study.rows.iter().enumerate().filter(|(_, row)| id_of(row, kind) == item.id).collect();
+        if used.is_empty() {
+            continue;
+        }
+        r += 1;
+        let distinct = |k: &str| {
+            let mut ids: Vec<String> = used.iter().map(|(_, row)| id_of(row, k)).filter(|x| !x.is_empty()).collect();
+            ids.sort();
+            ids.dedup();
+            ids.len()
+        };
+        let mut nodes: Vec<&str> = Vec::new();
+        for n in &study.nodes {
+            if used.iter().any(|(_, row)| row.node_id == n.id) {
+                nodes.push(&n.name);
+            }
+        }
+        let worst = used.iter().map(|(_, row)| m.class_of(row.likelihood, row.severity)).max_by_key(|c| rank(*c)).flatten();
+        let mut reference: Vec<&str> = used.iter().filter_map(|(i, _)| refs.get(i).map(String::as_str)).collect();
+        reference.dedup();
+        let mut c = 0u16;
+        ws.write_string_with_format(r, c, &item.code, &f.center)?;
+        c += 1;
+        ws.write_string_with_format(r, c, &item.text, &f.cell)?;
+        c += 1;
+        ws.write_number_with_format(r, c, used.len() as f64, &f.center)?;
+        for (k, _) in &kinds {
+            c += 1;
+            ws.write_number_with_format(r, c, distinct(k) as f64, &f.center)?;
+        }
+        ws.write_string_with_format(r, c + 1, nodes.join("\n"), &f.cell)?;
+        ws.write_string_with_format(r, c + 2, worst.map(|x| x.label.as_str()).unwrap_or(""), &f.risk(worst))?;
+        ws.write_string_with_format(r, c + 3, reference.join(", "), &f.cell)?;
+    }
+    if r > 0 {
+        ws.autofilter(0, 0, r, (cols.len() - 1) as u16)?;
+    }
+    ws.set_freeze_panes(1, 2)?;
     Ok(ws)
 }
 
@@ -252,7 +381,7 @@ fn actions_sheet(study: &Study) -> Result<Worksheet, XlsxError> {
         ws.write_string_with_format(r, 0, &row.action_id, &f.center)?;
         ws.write_string_with_format(r, 1, &reference, &f.center)?;
         ws.write_string_with_format(r, 2, node, &f.cell)?;
-        ws.write_string_with_format(r, 3, &row.hazard, &f.cell)?;
+        ws.write_string_with_format(r, 3, study.item_text(&row.hazard_id), &f.cell)?;
         ws.write_string_with_format(r, 4, &row.recommendations, &f.cell)?;
         ws.write_string_with_format(r, 5, &row.owner, &f.cell)?;
         ws.write_string_with_format(r, 6, &row.status, &f.cell)?;
@@ -276,7 +405,8 @@ fn matrix_sheet(study: &Study) -> Result<Worksheet, XlsxError> {
         ws.set_column_width(c, 16)?;
     }
 
-    ws.write_string_with_format(0, 0, "Risk map — scenarios per cell (current / residual)", &f.title)?;
+    ws.write_string_with_format(0, 0, "Risk map — scenarios per cell (initial / residual)", &f.title)?;
+    let scen = scenarios(study);
 
     // Likelihood rows are listed from highest to lowest, as matrices are usually drawn.
     let top = 2u32;
@@ -290,12 +420,8 @@ fn matrix_sheet(study: &Study) -> Result<Worksheet, XlsxError> {
         ws.write_string_with_format(r, 0, format!("{} {}", l.code, l.label), &f.header)?;
         for si in 0..m.severity.len() {
             let (lv, sv) = (Some(li as i64 + 1), Some(si as i64 + 1));
-            let current = study.rows.iter().filter(|x| x.likelihood == lv && x.severity == sv).count();
-            let residual = study
-                .rows
-                .iter()
-                .filter(|x| x.residual_likelihood == lv && x.residual_severity == sv)
-                .count();
+            let current = scen.iter().filter(|x| x.initial == (lv, sv)).count();
+            let residual = scen.iter().filter(|x| x.residual == (lv, sv)).count();
             let class = m.class_of(lv, sv);
             let text = format!("{current} / {residual}");
             ws.write_string_with_format(r, si as u16 + 1, &text, &f.risk(class))?;
@@ -316,16 +442,6 @@ fn matrix_sheet(study: &Study) -> Result<Worksheet, XlsxError> {
         r += 2;
     }
     Ok(ws)
-}
-
-/// Safeguards as one cell: a plain line for a single entry, a bulleted list for several.
-fn safeguards_text(items: &[String]) -> String {
-    let items: Vec<&String> = items.iter().filter(|s| !s.trim().is_empty()).collect();
-    match items.as_slice() {
-        [] => String::new(),
-        [one] => one.to_string(),
-        many => many.iter().map(|s| format!("• {s}")).collect::<Vec<_>>().join("\n"),
-    }
 }
 
 fn changelog_sheet(study: &Study) -> Result<Worksheet, XlsxError> {
@@ -362,4 +478,35 @@ fn risk_database_sheet(study: &Study) -> Result<Worksheet, XlsxError> {
     }
     ws.set_freeze_panes(1, 0)?;
     Ok(ws)
+}
+
+struct Scenario {
+    initial: (Option<i64>, Option<i64>),
+    /// The lowest residual risk reached by any of the scenario's safeguards.
+    residual: (Option<i64>, Option<i64>),
+}
+
+/// Cause–consequence scenarios: the consequence groups of every node.
+fn scenarios(study: &Study) -> Vec<Scenario> {
+    let m = &study.matrix;
+    let rank = |l: Option<i64>, s: Option<i64>| m.class_of(l, s).and_then(|c| m.classes.iter().position(|x| x.code == c.code));
+    let mut out = Vec::new();
+    for node in &study.nodes {
+        let lines: Vec<&Row> = node_rows(study, &node.id).into_iter().map(|(_, r)| r).collect();
+        let starts = group_starts(&lines);
+        let mut i = 0;
+        while i < lines.len() {
+            let end = (i + 1..lines.len()).find(|&k| starts[2][k]).unwrap_or(lines.len());
+            let group = &lines[i..end];
+            let residual = group
+                .iter()
+                .filter(|r| rank(r.residual_likelihood, r.residual_severity).is_some())
+                .min_by_key(|r| rank(r.residual_likelihood, r.residual_severity))
+                .map(|r| (r.residual_likelihood, r.residual_severity))
+                .unwrap_or((None, None));
+            out.push(Scenario { initial: (group[0].likelihood, group[0].severity), residual });
+            i = end;
+        }
+    }
+    out
 }

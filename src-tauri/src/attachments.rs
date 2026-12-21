@@ -34,7 +34,7 @@ fn root(app: &AppHandle) -> Result<PathBuf, String> {
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
-fn unique_id() -> String {
+pub fn unique_id() -> String {
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
     format!("{nanos:x}-{:x}-{:x}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed))
 }

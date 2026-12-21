@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, params};
 
 use crate::model::{
-    Attachment, HazardousScenario, Markup, Node, RiskCategory, Row, Study, TeamMember, Version, default_modes,
-    split_safeguards,
+    Attachment, HazardousScenario, Item, LegacyRow, Markup, Node, RiskCategory, Row, Study, TeamMember, Version,
+    default_modes, split_safeguards,
 };
 
 /// v1: flat `guidewords` table, `rows.guideword`.
@@ -16,7 +16,9 @@ use crate::model::{
 /// v3: `attachments` table holding node files as blobs.
 /// v4: operating modes (study, nodes, rows), safeguards as a JSON list, action ids, P&IDs
 ///     (`attachments.kind`), markups, change log and named versions.
-pub const SCHEMA_VERSION: i64 = 4;
+/// v5: coded `items` (hazards, causes, consequences, safeguards); rows refer to them and hold
+///     one safeguard each.
+pub const SCHEMA_VERSION: i64 = 5;
 
 const SCHEMA: &str = "
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -36,15 +38,17 @@ CREATE TABLE scenarios (
     id TEXT PRIMARY KEY, category_id TEXT NOT NULL, position INTEGER NOT NULL,
     name TEXT NOT NULL, description TEXT NOT NULL
 );
+CREATE TABLE items (
+    id TEXT PRIMARY KEY, position INTEGER NOT NULL, kind TEXT NOT NULL, code TEXT NOT NULL, text TEXT NOT NULL
+);
 CREATE TABLE rows (
     id TEXT PRIMARY KEY, position INTEGER NOT NULL,
-    node_id TEXT NOT NULL, scenario TEXT NOT NULL,
-    hazard TEXT NOT NULL, cause TEXT NOT NULL, consequence TEXT NOT NULL, safeguards TEXT NOT NULL,
+    node_id TEXT NOT NULL, scenario TEXT NOT NULL, mode TEXT NOT NULL,
+    hazard_id TEXT NOT NULL, cause_id TEXT NOT NULL, consequence_id TEXT NOT NULL, safeguard_id TEXT NOT NULL,
     likelihood INTEGER, severity INTEGER,
-    recommendations TEXT NOT NULL,
     residual_likelihood INTEGER, residual_severity INTEGER,
-    owner TEXT NOT NULL, status TEXT NOT NULL, comments TEXT NOT NULL,
-    mode TEXT NOT NULL, action_id TEXT NOT NULL
+    recommendations TEXT NOT NULL, owner TEXT NOT NULL, status TEXT NOT NULL, comments TEXT NOT NULL,
+    action_id TEXT NOT NULL
 );
 CREATE TABLE attachments (
     id TEXT PRIMARY KEY, position INTEGER NOT NULL, node_id TEXT NOT NULL,
@@ -131,6 +135,12 @@ fn write_db_inner(path: &Path, study: &Study, blobs: &Path) -> Result<(), Box<dy
         meta.execute(params!["modes", to_json(&study.modes)])?;
         meta.execute(params!["next_action", study.next_action.to_string()])?;
         meta.execute(params!["changelog", to_json(&study.changelog)])?;
+        meta.execute(params!["next_codes", to_json(&study.next_codes)])?;
+
+        let mut items = tx.prepare("INSERT INTO items VALUES (?1, ?2, ?3, ?4, ?5)")?;
+        for (i, it) in study.items.iter().enumerate() {
+            items.execute(params![it.id, i, it.kind, it.code, it.text])?;
+        }
 
         let mut team = tx.prepare("INSERT INTO team VALUES (?1, ?2, ?3, ?4, ?5)")?;
         for (i, m) in study.team.iter().enumerate() {
@@ -160,19 +170,19 @@ fn write_db_inner(path: &Path, study: &Study, blobs: &Path) -> Result<(), Box<dy
                 i,
                 r.node_id,
                 r.scenario,
-                r.hazard,
-                r.cause,
-                r.consequence,
-                to_json(&r.safeguards),
+                r.mode,
+                r.hazard_id,
+                r.cause_id,
+                r.consequence_id,
+                r.safeguard_id,
                 r.likelihood,
                 r.severity,
-                r.recommendations,
                 r.residual_likelihood,
                 r.residual_severity,
+                r.recommendations,
                 r.owner,
                 r.status,
                 r.comments,
-                r.mode,
                 r.action_id
             ])?;
         }
@@ -239,41 +249,13 @@ fn read_db(path: &Path, blobs: &Path) -> Result<Study, LoadError> {
     let categories = if version >= 2 { read_categories(&conn)? } else { read_v1_guidewords(&conn)? };
     let scenario_col = if version >= 2 { "scenario" } else { "guideword" };
 
-    let extra_cols = if v4 { "mode, action_id" } else { "'', ''" };
-    let rows: Vec<Row> = conn
-        .prepare(&format!(
-            "SELECT id, node_id, {scenario_col}, hazard, cause, consequence, safeguards, likelihood, severity,
-                    recommendations, residual_likelihood, residual_severity, owner, status, comments, {extra_cols}
-             FROM rows ORDER BY position"
-        ))?
-        .query_map([], |r| {
-            let safeguards: String = r.get(6)?;
-            Ok(Row {
-                id: r.get(0)?,
-                node_id: r.get(1)?,
-                scenario: r.get(2)?,
-                hazard: r.get(3)?,
-                cause: r.get(4)?,
-                consequence: r.get(5)?,
-                // v4 stores a JSON list; earlier versions a free text with one safeguard per line.
-                safeguards: if v4 {
-                    serde_json::from_str(&safeguards).unwrap_or_else(|_| split_safeguards(&safeguards))
-                } else {
-                    split_safeguards(&safeguards)
-                },
-                likelihood: r.get(7)?,
-                severity: r.get(8)?,
-                recommendations: r.get(9)?,
-                residual_likelihood: r.get(10)?,
-                residual_severity: r.get(11)?,
-                owner: r.get(12)?,
-                status: r.get(13)?,
-                comments: r.get(14)?,
-                mode: r.get(15)?,
-                action_id: r.get(16)?,
-            })
-        })?
-        .collect::<Result<_, _>>()?;
+    let v5 = version >= 5;
+    let (rows, items, next_codes) = if v5 {
+        (read_rows(&conn)?, read_items(&conn)?, from_json(&meta("next_codes")?)?)
+    } else {
+        let legacy = read_legacy_rows(&conn, scenario_col, v4)?;
+        crate::upgrade::upgrade_rows(legacy, &nodes)
+    };
 
     let attachments = if version >= 3 { read_attachments(&conn, blobs, v4)? } else { Vec::new() };
 
@@ -283,13 +265,27 @@ fn read_db(path: &Path, blobs: &Path) -> Result<Study, LoadError> {
             meta("next_action")?.parse().unwrap_or(1),
             from_json(&meta("changelog")?)?,
             read_markups(&conn)?,
-            read_versions(&conn)?,
+            read_versions(&conn, v5)?,
         )
     } else {
         (default_modes(), 1, Vec::new(), Vec::new(), Vec::new())
     };
-    let mut study =
-        Study { info, team, nodes, rows, categories, matrix, attachments, modes, markups, next_action, changelog, versions };
+    let mut study = Study {
+        info,
+        team,
+        nodes,
+        rows,
+        categories,
+        matrix,
+        attachments,
+        modes,
+        markups,
+        next_action,
+        changelog,
+        versions,
+        items,
+        next_codes,
+    };
     if !v4 {
         assign_action_ids(&mut study);
     }
@@ -328,14 +324,19 @@ fn read_markups(conn: &Connection) -> Result<Vec<Markup>, LoadError> {
         .collect::<Result<_, _>>()?)
 }
 
-fn read_versions(conn: &Connection) -> Result<Vec<Version>, LoadError> {
+fn read_versions(conn: &Connection, v5: bool) -> Result<Vec<Version>, LoadError> {
     let raw: Vec<(String, String, String, String, String, String)> = conn
         .prepare("SELECT id, name, note, created, author, snapshot FROM versions ORDER BY position")?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?
         .collect::<Result<_, _>>()?;
     raw.into_iter()
         .map(|(id, name, note, created, author, snapshot)| {
-            Ok(Version { id, name, note, created, author, snapshot: from_json(&snapshot)? })
+            let mut snapshot: serde_json::Value = from_json(&snapshot)?;
+            // Versions saved before v5 hold the old worksheet layout.
+            if !v5 {
+                crate::upgrade::upgrade_json(&mut snapshot).map_err(LoadError::Format)?;
+            }
+            Ok(Version { id, name, note, created, author, snapshot })
         })
         .collect()
 }
@@ -413,4 +414,81 @@ fn to_json<T: serde::Serialize>(value: &T) -> String {
 
 fn from_json<T: serde::de::DeserializeOwned>(s: &str) -> Result<T, LoadError> {
     serde_json::from_str(s).map_err(|e| LoadError::Format(format!("corrupt study metadata: {e}")))
+}
+
+fn read_items(conn: &Connection) -> Result<Vec<Item>, LoadError> {
+    Ok(conn
+        .prepare("SELECT id, kind, code, text FROM items ORDER BY position")?
+        .query_map([], |r| Ok(Item { id: r.get(0)?, kind: r.get(1)?, code: r.get(2)?, text: r.get(3)? }))?
+        .collect::<Result<_, _>>()?)
+}
+
+fn read_rows(conn: &Connection) -> Result<Vec<Row>, LoadError> {
+    Ok(conn
+        .prepare(
+            "SELECT id, node_id, scenario, mode, hazard_id, cause_id, consequence_id, safeguard_id, likelihood, severity,
+                    residual_likelihood, residual_severity, recommendations, owner, status, comments, action_id
+             FROM rows ORDER BY position",
+        )?
+        .query_map([], |r| {
+            Ok(Row {
+                id: r.get(0)?,
+                node_id: r.get(1)?,
+                scenario: r.get(2)?,
+                mode: r.get(3)?,
+                hazard_id: r.get(4)?,
+                cause_id: r.get(5)?,
+                consequence_id: r.get(6)?,
+                safeguard_id: r.get(7)?,
+                likelihood: r.get(8)?,
+                severity: r.get(9)?,
+                residual_likelihood: r.get(10)?,
+                residual_severity: r.get(11)?,
+                recommendations: r.get(12)?,
+                owner: r.get(13)?,
+                status: r.get(14)?,
+                comments: r.get(15)?,
+                action_id: r.get(16)?,
+            })
+        })?
+        .collect::<Result<_, _>>()?)
+}
+
+/// Rows of files before v5 (texts, several safeguards per row).
+fn read_legacy_rows(conn: &Connection, scenario_col: &str, v4: bool) -> Result<Vec<LegacyRow>, LoadError> {
+    let extra_cols = if v4 { "mode, action_id" } else { "'', ''" };
+    Ok(conn
+        .prepare(&format!(
+            "SELECT id, node_id, {scenario_col}, hazard, cause, consequence, safeguards, likelihood, severity,
+                    recommendations, residual_likelihood, residual_severity, owner, status, comments, {extra_cols}
+             FROM rows ORDER BY position"
+        ))?
+        .query_map([], |r| {
+            let safeguards: String = r.get(6)?;
+            Ok(LegacyRow {
+                id: r.get(0)?,
+                node_id: r.get(1)?,
+                scenario: r.get(2)?,
+                hazard: r.get(3)?,
+                cause: r.get(4)?,
+                consequence: r.get(5)?,
+                // v4 stores a JSON list; earlier versions a free text with one safeguard per line.
+                safeguards: if v4 {
+                    serde_json::from_str(&safeguards).unwrap_or_else(|_| split_safeguards(&safeguards))
+                } else {
+                    split_safeguards(&safeguards)
+                },
+                likelihood: r.get(7)?,
+                severity: r.get(8)?,
+                recommendations: r.get(9)?,
+                residual_likelihood: r.get(10)?,
+                residual_severity: r.get(11)?,
+                owner: r.get(12)?,
+                status: r.get(13)?,
+                comments: r.get(14)?,
+                mode: r.get(15)?,
+                action_id: r.get(16)?,
+            })
+        })?
+        .collect::<Result<_, _>>()?)
 }

@@ -29,6 +29,81 @@ pub struct Study {
     /// Named snapshots of the study.
     #[serde(default)]
     pub versions: Vec<Version>,
+    /// Coded hazards, causes, consequences and safeguards that worksheet lines refer to.
+    #[serde(default)]
+    pub items: Vec<Item>,
+    /// Next number for each kind of item code. Numbers are never reused.
+    #[serde(default)]
+    pub next_codes: Codes,
+}
+
+/// A hazard, cause, consequence or safeguard with a code that stays the same wherever it is used.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Item {
+    pub id: String,
+    /// "hazard", "cause", "consequence" or "safeguard".
+    pub kind: String,
+    /// e.g. `SG-004`.
+    pub code: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Codes {
+    pub hazard: u32,
+    pub cause: u32,
+    pub consequence: u32,
+    pub safeguard: u32,
+}
+
+impl Default for Codes {
+    fn default() -> Self {
+        Codes { hazard: 1, cause: 1, consequence: 1, safeguard: 1 }
+    }
+}
+
+pub fn code_prefix(kind: &str) -> &'static str {
+    match kind {
+        "hazard" => "H",
+        "cause" => "CA",
+        "consequence" => "CO",
+        _ => "SG",
+    }
+}
+
+impl Codes {
+    /// Takes the next code for `kind`, e.g. `CA-007`.
+    pub fn take(&mut self, kind: &str) -> String {
+        let n = match kind {
+            "hazard" => &mut self.hazard,
+            "cause" => &mut self.cause,
+            "consequence" => &mut self.consequence,
+            _ => &mut self.safeguard,
+        };
+        let code = format!("{}-{:03}", code_prefix(kind), *n);
+        *n += 1;
+        code
+    }
+}
+
+impl Study {
+    /// Text of the item `id` ("" for none).
+    pub fn item_text(&self, id: &str) -> &str {
+        self.item(id).map(|i| i.text.as_str()).unwrap_or("")
+    }
+
+    pub fn item_code(&self, id: &str) -> &str {
+        self.item(id).map(|i| i.code.as_str()).unwrap_or("")
+    }
+
+    pub fn item(&self, id: &str) -> Option<&Item> {
+        if id.is_empty() {
+            return None;
+        }
+        self.items.iter().find(|i| i.id == id)
+    }
 }
 
 fn one() -> u32 {
@@ -156,26 +231,70 @@ pub struct Row {
     pub node_id: String,
     /// Name of the hazardous scenario from the risk database.
     pub scenario: String,
-    pub hazard: String,
-    pub cause: String,
-    pub consequence: String,
-    /// One entry per safeguard. Older files stored a single text; each line becomes an entry.
-    #[serde(deserialize_with = "safeguards_compat")]
-    pub safeguards: Vec<String>,
+    /// Operating mode; empty when the line applies to every mode.
+    #[serde(default)]
+    pub mode: String,
+    /// Items this line refers to ("" when not filled in). Lines that share the hazard, cause and
+    /// consequence of the line above are shown as one group in the worksheet.
+    #[serde(default)]
+    pub hazard_id: String,
+    #[serde(default)]
+    pub cause_id: String,
+    #[serde(default)]
+    pub consequence_id: String,
+    #[serde(default)]
+    pub safeguard_id: String,
+    /// Initial (unmitigated) risk of the cause–consequence scenario.
     pub likelihood: Option<i64>,
     pub severity: Option<i64>,
-    pub recommendations: String,
+    /// Risk once this line's safeguard is credited.
     pub residual_likelihood: Option<i64>,
     pub residual_severity: Option<i64>,
+    pub recommendations: String,
     pub owner: String,
     pub status: String,
     pub comments: String,
-    /// Operating mode; empty when the row applies to every mode.
-    #[serde(default)]
-    pub mode: String,
     /// Automatic action identifier such as `A-004`, given when a recommendation is first written.
     #[serde(default)]
     pub action_id: String,
+}
+
+/// A worksheet row as stored before v5: free texts and a list of safeguards in one row.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LegacyRow {
+    pub id: String,
+    pub node_id: String,
+    #[serde(default)]
+    pub scenario: String,
+    #[serde(default)]
+    pub hazard: String,
+    #[serde(default)]
+    pub cause: String,
+    #[serde(default)]
+    pub consequence: String,
+    #[serde(default, deserialize_with = "safeguards_compat")]
+    pub safeguards: Vec<String>,
+    pub likelihood: Option<i64>,
+    pub severity: Option<i64>,
+    #[serde(default)]
+    pub recommendations: String,
+    pub residual_likelihood: Option<i64>,
+    pub residual_severity: Option<i64>,
+    #[serde(default)]
+    pub owner: String,
+    #[serde(default = "open")]
+    pub status: String,
+    #[serde(default)]
+    pub comments: String,
+    #[serde(default)]
+    pub mode: String,
+    #[serde(default)]
+    pub action_id: String,
+}
+
+fn open() -> String {
+    "Open".into()
 }
 
 /// Splits a legacy safeguards text into one entry per non-empty line.
@@ -270,11 +389,16 @@ fn level_code(levels: &[Level], value: Option<i64>) -> String {
 
 /// Reference such as `2.3` (node 2, third scenario of that node), in the order the rows appear.
 pub fn row_refs(study: &Study) -> Vec<(usize, String)> {
+    row_refs_of(&study.nodes, study.rows.iter().map(|r| r.node_id.as_str()))
+}
+
+/// Worksheet references ("2.3") in worksheet order: (index of the row, reference).
+pub fn row_refs_of<'a>(nodes: &[Node], row_nodes: impl Iterator<Item = &'a str> + Clone) -> Vec<(usize, String)> {
     let mut out = Vec::new();
-    for (ni, node) in study.nodes.iter().enumerate() {
+    for (ni, node) in nodes.iter().enumerate() {
         let mut n = 0;
-        for (ri, row) in study.rows.iter().enumerate() {
-            if row.node_id == node.id {
+        for (ri, node_id) in row_nodes.clone().enumerate() {
+            if node_id == node.id {
                 n += 1;
                 out.push((ri, format!("{}.{}", ni + 1, n)));
             }
