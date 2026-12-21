@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { itemLabel } from "../groups";
 import { riskClass, rowRefs } from "../risk";
 import { STATUSES, type Row, type Study } from "../types";
 import { RiskBadge, TextCell } from "./fields";
@@ -15,6 +16,7 @@ export function ActionsView({
   const [filter, setFilter] = useState("All");
   const refs = useMemo(() => rowRefs(study), [study]);
   const nodeName = new Map(study.nodes.map((n) => [n.id, n.name]));
+  const items = useMemo(() => new Map(study.items.map((i) => [i.id, i])), [study.items]);
 
   const actions = study.nodes
     .flatMap((n) => study.rows.filter((r) => r.nodeId === n.id))
@@ -48,12 +50,12 @@ export function ActionsView({
               <th className="c-action">Action</th>
               <th className="c-ref">Ref</th>
               <th className="c-gw">Node</th>
-              <th>Hazard</th>
+              <th>Hazard · consequence · safeguard</th>
               <th>Recommendation</th>
               <th className="c-owner">Owner</th>
               <th className="c-status">Status</th>
-              <th className="c-risk">Risk</th>
-              <th className="c-risk">Res. risk</th>
+              <th className="c-risk" title="Initial risk">Risk</th>
+              <th className="c-risk" title="Residual risk with the line's safeguard">Res. risk</th>
             </tr>
           </thead>
           <tbody>
@@ -67,7 +69,15 @@ export function ActionsView({
                   {nodeName.get(r.nodeId)}
                   {r.mode && <div className="muted">{r.mode}</div>}
                 </td>
-                <td className="text">{r.hazard}</td>
+                <td className="text">
+                  {[r.hazardId, r.consequenceId, r.safeguardId].map((id) =>
+                    itemLabel(items, id) ? (
+                      <div key={id} className="trace-line">
+                        {itemLabel(items, id)}
+                      </div>
+                    ) : null,
+                  )}
+                </td>
                 <td className="text">{r.recommendations}</td>
                 <td className="c-owner"><TextCell value={r.owner} onChange={(v) => setRow(r.id, { owner: v })} /></td>
                 <td className="c-status">

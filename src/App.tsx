@@ -21,6 +21,7 @@ import { LandscapeView } from "./components/LandscapeView";
 import { RiskDatabaseView, type DatabaseScope } from "./components/RiskDatabaseView";
 import { Dashboard } from "./components/Dashboard";
 import { HistoryView } from "./components/HistoryView";
+import { RegistersView } from "./components/RegistersView";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { Icon } from "./components/icons";
 
@@ -42,6 +43,7 @@ function initialTheme(): Theme {
 type View =
   | { kind: "dashboard" | "study" | "landscape" | "actions" | "map" | "database" | "matrix" | "history" }
   | { kind: "pids"; id?: string; markupId?: string }
+  | { kind: "registers"; itemId?: string }
   | { kind: "node"; id: string; rowId?: string };
 
 const countScenarios = (cs: RiskCategory[]) => cs.reduce((n, c) => n + c.scenarios.length, 0);
@@ -341,6 +343,7 @@ export default function App() {
       case "view-map": setView({ kind: "map" }); return true;
       case "view-pids": setView({ kind: "pids" }); return true;
       case "view-history": setView({ kind: "history" }); return true;
+      case "view-registers": setView({ kind: "registers" }); return true;
       case "next-node": stepNode(1); return true;
       case "prev-node": stepNode(-1); return true;
       case "toggle-sidebar": setPref("sidebarCollapsed", !prefs.sidebarCollapsed); return true;
@@ -518,7 +521,7 @@ export default function App() {
   const collapsed = prefs.sidebarCollapsed;
 
   const navButton = (
-    kind: "dashboard" | "study" | "landscape" | "actions" | "map" | "database" | "matrix" | "history" | "pids",
+    kind: "dashboard" | "study" | "landscape" | "actions" | "map" | "database" | "matrix" | "history" | "pids" | "registers",
     label: string,
     icon: () => React.ReactNode,
     command: string,
@@ -650,6 +653,7 @@ export default function App() {
             <div className="nav-section"><span>Review</span></div>
             {navButton("landscape", "Risk landscape", Icon.landscape, "view-landscape")}
             {navButton("actions", "Action register", Icon.actions, "view-actions", openActions > 0 && <span className="count">{openActions}</span>)}
+            {navButton("registers", "Traceability", Icon.trace, "view-registers")}
             {navButton("map", "Risk map", Icon.map, "view-map")}
             {navButton("history", "History", Icon.history, "view-history")}
 
@@ -682,7 +686,7 @@ export default function App() {
                 update={update}
                 highlightId={view.rowId}
                 notify={flash}
-                onOpenRow={openRow}
+                onOpenItem={(itemId) => setView({ kind: "registers", itemId })}
                 onOpenMarkup={openMarkup}
                 onOpenPids={() => setView({ kind: "pids" })}
               />
@@ -701,6 +705,16 @@ export default function App() {
               </Suspense>
             )}
             {view.kind === "landscape" && <LandscapeView study={study} onOpenRow={openRow} />}
+            {view.kind === "registers" && (
+              <RegistersView
+                key={view.itemId ?? ""}
+                study={study}
+                update={update}
+                itemId={view.itemId}
+                onOpenRow={openRow}
+                notify={flash}
+              />
+            )}
             {view.kind === "actions" && <ActionsView study={study} update={update} onOpenRow={openRow} />}
             {view.kind === "map" && (
               <MapView

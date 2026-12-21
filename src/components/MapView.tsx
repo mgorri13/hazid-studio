@@ -1,20 +1,21 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { scenarios } from "../groups";
 import type { Study } from "../types";
 import { MatrixGrid } from "./MatrixGrid";
 
 export function MapView({ study, onEditMatrix }: { study: Study; onEditMatrix: () => void }) {
   const [mode, setMode] = useState<"current" | "residual">("current");
 
-  const rated = (l: number | null, s: number | null) => l != null && s != null;
-  const pair = (r: Study["rows"][number]) =>
-    mode === "current" ? [r.likelihood, r.severity] : [r.residualLikelihood, r.residualSeverity];
-
-  const count = (li: number, si: number) =>
-    study.rows.filter((r) => {
-      const [l, s] = pair(r);
-      return l === li + 1 && s === si + 1;
-    }).length;
-  const unrated = study.rows.filter((r) => !rated(...(pair(r) as [number | null, number | null]))).length;
+  // One count per cause–consequence scenario; its residual is the lowest reached by its safeguards.
+  const list = useMemo(() => scenarios(study), [study]);
+  const pairs = list.map((sc) => {
+    if (mode === "current") return [sc.first.likelihood, sc.first.severity];
+    const best = sc.rows.find((r) => sc.residual && r.residualLikelihood != null && r.residualSeverity != null &&
+      study.matrix.cells[r.residualLikelihood - 1]?.[r.residualSeverity - 1] === sc.residual.code);
+    return best ? [best.residualLikelihood, best.residualSeverity] : [null, null];
+  });
+  const count = (li: number, si: number) => pairs.filter(([l, s]) => l === li + 1 && s === si + 1).length;
+  const unrated = pairs.filter(([l, s]) => l == null || s == null).length;
 
   return (
     <div className="page">
@@ -22,14 +23,16 @@ export function MapView({ study, onEditMatrix }: { study: Study; onEditMatrix: (
         <h1>Risk map</h1>
         <div className="head-tools">
           <div className="segmented">
-            <button className={mode === "current" ? "active" : ""} onClick={() => setMode("current")}>Current</button>
+            <button className={mode === "current" ? "active" : ""} onClick={() => setMode("current")}>Initial</button>
             <button className={mode === "residual" ? "active" : ""} onClick={() => setMode("residual")}>Residual</button>
           </div>
           <button className="btn" onClick={onEditMatrix}>Edit matrix</button>
         </div>
       </div>
       <p className="muted">
-        Number of scenarios in each cell of this study's risk matrix{unrated > 0 && ` · ${unrated} not yet rated`}
+        Number of cause–consequence scenarios in each cell of this study's risk matrix
+        {mode === "residual" && " (each with the lowest residual risk its safeguards reach)"}
+        {unrated > 0 && ` · ${unrated} not yet rated`}
       </p>
       <MatrixGrid
         matrix={study.matrix}

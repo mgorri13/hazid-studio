@@ -4,6 +4,7 @@
 // The current study is also kept in a ref, so several edits in one event see each other's result
 // and menu/keyboard handlers registered once always read the latest state.
 import { useCallback, useMemo, useRef, useState } from "react";
+import { pruneItems } from "./groups";
 import { appendChanges, assignActionIds, contentOf, describeChanges } from "./history";
 import type { Study, StudyContent } from "./types";
 
@@ -18,6 +19,8 @@ interface Step {
 }
 
 const CONTENT_KEYS: (keyof Study)[] = [
+  "items",
+  "nextCodes",
   "info",
   "team",
   "nodes",
@@ -83,7 +86,8 @@ export function useStudyStore(initial: () => Study, author: () => string): Study
       const prev = ref.current;
       let next = fn(prev);
       if (next === prev) return;
-      next = assignActionIds(next);
+      // Every edit leaves no unused items behind and gives new recommendations an action id.
+      next = pruneItems(assignActionIds(next));
       const drafts = describeChanges(contentOf(prev), contentOf(next));
       if (drafts.length === 0 && sameContent(prev, next)) return;
 

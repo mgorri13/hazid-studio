@@ -12,15 +12,21 @@ computer, stored as `risk-database.json` and `risk-matrix.json` in the app data 
 
 - **Dashboard** (start page): progress, risk profile (current vs residual), open actions, highest risks, coverage of
   nodes, operating modes and the hazardous-scenario checklist, recent changes.
+- **Traceability**: every hazard, cause, consequence and safeguard gets a study-wide code (`H-001`, `CA-001`,
+  `CO-001`, `SG-001`) that never changes. Each worksheet line is one cause, one consequence and one safeguard;
+  consecutive lines with the same hazard, cause and consequence are shown as merged groups. Picking an existing item
+  from the autocomplete (or typing exactly its text) links to the same code, so the **Traceability** view shows, for
+  example, how many different consequences one safeguard protects against. Initial risk is rated per
+  cause–consequence scenario; residual risk per safeguard line. The Excel export has the same merged layout and a
+  register sheet per kind.
 - **Worksheet** per node that works like a spreadsheet: <kbd>Tab</kbd>/<kbd>Enter</kbd>/arrow keys move between cells,
   clicking anywhere in a cell edits it, <kbd>Esc</kbd> reverts the cell, <kbd>Alt</kbd>+<kbd>Enter</kbd> adds a line
   (or another safeguard).
-  - Several **safeguards** per row.
-  - **Continue hazard** (<kbd>⌘/Ctrl</kbd>+<kbd>⇧</kbd>+<kbd>Enter</kbd>) adds a row below with the same scenario, hazard,
-    cause and consequence; **fill down** (<kbd>⌘/Ctrl</kbd>+<kbd>D</kbd>) copies the cell above.
-  - **Autocomplete** from texts already used in the study, with an inline preview and the rows each suggestion comes
-    from; a hazard can fill the rest of the row from the row it was taken from. Hazards also assessed in other nodes
-    are linked.
+  - <kbd>Alt</kbd>+<kbd>Enter</kbd> adds a line under the hazard, cause or consequence of the current column
+    (another cause, consequence or safeguard); <kbd>⌘/Ctrl</kbd>+<kbd>D</kbd> makes a cell the same as the line above
+    (same code, so the lines group).
+  - **Autocomplete** from the coded items of the study, with an inline preview, the code and the lines where each
+    is used.
   - **Operating modes** (normal operation, maintenance…): a list per study, the modes assessed per node, a mode per
     row and mode tabs in the worksheet.
   - **Automatic action ids** (A-001, A-002…) for every recommendation, never reused.
@@ -33,8 +39,9 @@ computer, stored as `risk-database.json` and `risk-matrix.json` in the app data 
   follow the user's choices.
 - Collapsible, resizable sidebar (<kbd>⌘/Ctrl</kbd>+<kbd>B</kbd>).
 
-Files from earlier versions open unchanged: safeguards written one per line become separate safeguards, and existing
-recommendations receive action ids.
+Files from earlier versions are converted when opened: identical texts share one code, a row with several safeguards
+becomes one line per safeguard (its recommendation and action stay on the first line), and existing recommendations
+receive action ids.
 
 ## Development
 

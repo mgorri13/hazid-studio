@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { newRow } from "../defaults";
 import { load, store } from "../settings";
-import type { Markup, Node, Row, Study } from "../types";
+import type { Markup, Node, Study } from "../types";
 import { markupColor } from "../markup";
 import { Worksheet } from "./Worksheet";
 
@@ -12,13 +12,14 @@ interface Props {
   /** Row to scroll to and flash, e.g. when coming from the risk landscape. */
   highlightId?: string;
   notify: (text: string) => void;
-  onOpenRow: (row: Row) => void;
+  /** Shows a coded item in the traceability view. */
+  onOpenItem: (itemId: string) => void;
   onOpenMarkup: (m: Markup) => void;
   /** Opens the P&ID viewer, to box this node on a drawing. */
   onOpenPids: () => void;
 }
 
-export function NodeView({ study, node, update, highlightId, notify, onOpenRow, onOpenMarkup, onOpenPids }: Props) {
+export function NodeView({ study, node, update, highlightId, notify, onOpenItem, onOpenMarkup, onOpenPids }: Props) {
   const [showChecklist, setShowChecklist] = useState(() => !highlightId && load("panel.checklist", true));
   // "" shows every row; a mode shows that mode's rows (and new rows get it).
   const [mode, setMode] = useState("");
@@ -158,7 +159,7 @@ export function NodeView({ study, node, update, highlightId, notify, onOpenRow, 
         mode={mode}
         highlightId={highlightId}
         notify={notify}
-        onOpenRow={onOpenRow}
+        onOpenItem={onOpenItem}
       />
     </div>
   );

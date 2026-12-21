@@ -1,7 +1,8 @@
 // Overview of the study: progress, risk profile, actions, coverage of nodes and operating modes.
 import { useMemo } from "react";
+import { classRank, itemLabel, scenarioRef, scenarios as scenarioList, type Scenario } from "../groups";
 import { relativeTime } from "../history";
-import { riskClass, rowRefs } from "../risk";
+import { rowRefs } from "../risk";
 import type { RiskClass, Row, Study } from "../types";
 import { RiskBadge } from "./fields";
 
@@ -9,7 +10,7 @@ interface Props {
   study: Study;
   onOpenNode: (id: string) => void;
   onOpenRow: (row: Row) => void;
-  onGo: (kind: "actions" | "landscape" | "pids" | "history" | "study") => void;
+  onGo: (kind: "actions" | "landscape" | "pids" | "history" | "study" | "registers") => void;
 }
 
 const pct = (n: number, d: number) => (d === 0 ? 0 : Math.round((n / d) * 100));
@@ -18,26 +19,33 @@ export function Dashboard({ study, onOpenNode, onOpenRow, onGo }: Props) {
   const m = study.matrix;
   const refs = useMemo(() => rowRefs(study), [study]);
   const rows = study.rows;
-  const rank = (c?: RiskClass) => (c ? m.classes.findIndex((x) => x.code === c.code) : -1);
-  const current = (r: Row) => riskClass(m, r.likelihood, r.severity);
-  const residual = (r: Row) => riskClass(m, r.residualLikelihood, r.residualSeverity);
+  // Risk figures count cause–consequence scenarios; a scenario's residual is the lowest its safeguards reach.
+  const scs = useMemo(() => scenarioList(study), [study]);
+  const items = useMemo(() => new Map(study.items.map((x) => [x.id, x])), [study.items]);
+  const rank = (c?: RiskClass) => classRank(study, c);
+  const current = (sc: Scenario) => sc.initial;
+  const residual = (sc: Scenario) => sc.residual;
   const top = m.classes[m.classes.length - 1];
 
-  const rated = rows.filter((r) => current(r)).length;
+  const rated = scs.filter((sc) => current(sc)).length;
   const actions = rows.filter((r) => r.recommendations.trim());
   const openActions = actions.filter((r) => r.status !== "Closed");
   const inProgress = actions.filter((r) => r.status === "In progress").length;
-  const topNow = top ? rows.filter((r) => current(r)?.code === top.code).length : 0;
-  const topAfter = top ? rows.filter((r) => residual(r)?.code === top.code).length : 0;
+  const topNow = top ? scs.filter((sc) => current(sc)?.code === top.code).length : 0;
+  const topAfter = top ? scs.filter((sc) => residual(sc)?.code === top.code).length : 0;
   const scenarios = study.categories.flatMap((c) => c.scenarios.map((s) => s.name));
   const used = new Set(rows.map((r) => r.scenario));
   const checklist = scenarios.filter((s) => used.has(s)).length;
   const marked = new Set(study.markups.map((x) => x.nodeId));
   const nodesMarked = study.nodes.filter((n) => marked.has(n.id)).length;
-  const noSafeguards = rows.filter((r) => !r.safeguards.some((s) => s.trim())).length;
+  const noSafeguards = scs.filter((sc) => sc.safeguards.length === 0).length;
+  const safeguards = study.items.filter((x) => x.kind === "safeguard");
+  // Distinct consequences each safeguard protects against.
+  const covers = safeguards.map((sg) => new Set(rows.filter((r) => r.safeguardId === sg.id && r.consequenceId).map((r) => r.consequenceId)).size);
+  const shared = covers.filter((n) => n > 1).length;
   const nodeName = new Map(study.nodes.map((n, i) => [n.id, `${i + 1}. ${n.name || "Unnamed"}`]));
 
-  const topRisks = rows
+  const topRisks = scs
     .filter((r) => current(r))
     .sort((a, b) => rank(current(b)) - rank(current(a)) || rank(residual(b)) - rank(residual(a)))
     .slice(0, 8);
@@ -63,17 +71,18 @@ export function Dashboard({ study, onOpenNode, onOpenRow, onGo }: Props) {
 
       <div className="tiles">
         <Tile label="Nodes" value={study.nodes.length} sub={`${nodesMarked} marked on P&IDs`} onClick={() => onGo("pids")} />
-        <Tile label="Scenarios assessed" value={rows.length} sub={`${pct(rated, rows.length)}% rated · ${noSafeguards} without safeguards`} progress={pct(rated, rows.length)} onClick={() => onGo("landscape")} />
+        <Tile label="Scenarios assessed" value={scs.length} sub={`${pct(rated, scs.length)}% rated · ${noSafeguards} without safeguards`} progress={pct(rated, scs.length)} onClick={() => onGo("landscape")} />
+        <Tile label="Safeguards" value={safeguards.length} sub={`${shared} protect more than one consequence`} onClick={() => onGo("registers")} />
         <Tile label="Open actions" value={openActions.length} sub={`${inProgress} in progress · ${actions.length - openActions.length} of ${actions.length} closed`} progress={pct(actions.length - openActions.length, actions.length)} onClick={() => onGo("actions")} />
-        {top && <Tile label={`${top.label} risks`} value={topNow} sub={`${topAfter} remaining after recommendations`} swatch={top.color} onClick={() => onGo("landscape")} />}
+        {top && <Tile label={`${top.label} risks`} value={topNow} sub={`${topAfter} still ${top.label.toLowerCase()} after safeguards`} swatch={top.color} onClick={() => onGo("landscape")} />}
         <Tile label="Checklist coverage" value={`${pct(checklist, scenarios.length)}%`} sub={`${checklist} of ${scenarios.length} hazardous scenarios used`} progress={pct(checklist, scenarios.length)} />
       </div>
 
       <div className="dash-grid">
         <section className="card">
           <h2>Risk profile</h2>
-          <ProfileBar label="Current" rows={rows} classOf={current} classes={m.classes} />
-          <ProfileBar label="Residual" rows={rows} classOf={residual} classes={m.classes} />
+          <ProfileBar label="Initial" rows={scs} classOf={current} classes={m.classes} />
+          <ProfileBar label="Residual" rows={scs} classOf={residual} classes={m.classes} />
           <div className="legend inline dash-legend">
             {m.classes.map((c) => (
               <span key={c.code} className="legend-item">
@@ -94,11 +103,14 @@ export function Dashboard({ study, onOpenNode, onOpenRow, onGo }: Props) {
           {topRisks.length === 0 && <p className="muted">No rated scenarios yet.</p>}
           <div className="dash-list">
             {topRisks.map((r) => (
-              <button key={r.id} className="dash-risk" onClick={() => onOpenRow(r)}>
-                <span className="ref">{refs.get(r.id)}</span>
+              <button key={r.id} className="dash-risk" onClick={() => onOpenRow(r.first)}>
+                <span className="ref">{scenarioRef(refs, r)}</span>
                 <span className="dash-risk-text">
-                  <b>{r.hazard || r.scenario || "—"}</b>
-                  <span className="muted">{nodeName.get(r.nodeId)}{r.mode && ` · ${r.mode}`}</span>
+                  <b>{itemLabel(items, r.first.consequenceId) || itemLabel(items, r.first.hazardId) || r.first.scenario || "—"}</b>
+                  <span className="muted">
+                    {itemLabel(items, r.first.hazardId)} · {nodeName.get(r.nodeId)}
+                    {r.first.mode && ` · ${r.first.mode}`}
+                  </span>
                 </span>
                 <span className="dash-risk-badges">
                   <RiskBadge cls={current(r)} />
@@ -124,17 +136,17 @@ export function Dashboard({ study, onOpenNode, onOpenRow, onGo }: Props) {
                 <th>Rated</th>
                 <th>With safeguards</th>
                 <th className="num">Open actions</th>
-                <th>Current risk</th>
+                <th>Initial risk</th>
                 <th>Highest residual</th>
                 <th>P&ID</th>
               </tr>
             </thead>
             <tbody>
               {study.nodes.map((n, ni) => {
-                const rs = rows.filter((r) => r.nodeId === n.id);
-                const rt = rs.filter((r) => current(r)).length;
-                const sg = rs.filter((r) => r.safeguards.some((s) => s.trim())).length;
-                const open = rs.filter((r) => r.recommendations.trim() && r.status !== "Closed").length;
+                const rs = scs.filter((sc) => sc.nodeId === n.id);
+                const rt = rs.filter((sc) => current(sc)).length;
+                const sg = rs.filter((sc) => sc.safeguards.length > 0).length;
+                const open = rows.filter((r) => r.nodeId === n.id && r.recommendations.trim() && r.status !== "Closed").length;
                 const worst = rs.map(residual).filter(Boolean).sort((a, b) => rank(b) - rank(a))[0];
                 return (
                   <tr key={n.id} className="clickable" onClick={() => onOpenNode(n.id)}>
@@ -180,7 +192,7 @@ export function Dashboard({ study, onOpenNode, onOpenRow, onGo }: Props) {
                       <span className="node-num">{ni + 1}</span> {n.name || "Unnamed"}
                     </td>
                     {modes.map((md) => {
-                      const k = rows.filter((r) => r.nodeId === n.id && r.mode === md).length;
+                      const k = scs.filter((sc) => sc.nodeId === n.id && sc.first.mode === md).length;
                       const applies = n.modes.includes(md);
                       return (
                         <td
@@ -257,7 +269,7 @@ function Meter({ value }: { value: number }) {
 }
 
 /** Scenarios split by risk class, lowest class first, unrated at the end. */
-function ProfileBar(props: { label?: string; rows: Row[]; classOf: (r: Row) => RiskClass | undefined; classes: RiskClass[]; mini?: boolean }) {
+function ProfileBar<T>(props: { label?: string; rows: T[]; classOf: (r: T) => RiskClass | undefined; classes: RiskClass[]; mini?: boolean }) {
   const total = props.rows.length;
   const counts = props.classes.map((c) => ({ c, n: props.rows.filter((r) => props.classOf(r)?.code === c.code).length }));
   const unrated = total - counts.reduce((a, x) => a + x.n, 0);

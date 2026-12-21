@@ -140,6 +140,8 @@ export const newStudy = (database: RiskCategory[], matrix: RiskMatrix): Study =>
   nextAction: 1,
   changelog: [],
   versions: [],
+  items: [],
+  nextCodes: { hazard: 1, cause: 1, consequence: 1, safeguard: 1 },
 });
 
 export const newNode = (n: number, modes: string[] = []): Node => ({
@@ -154,18 +156,18 @@ export const newRow = (nodeId: string, scenario = "", mode = ""): Row => ({
   id: uid(),
   nodeId,
   scenario,
-  hazard: "",
-  cause: "",
-  consequence: "",
-  safeguards: [],
+  mode,
+  hazardId: "",
+  causeId: "",
+  consequenceId: "",
+  safeguardId: "",
   likelihood: null,
   severity: null,
-  recommendations: "",
   residualLikelihood: null,
   residualSeverity: null,
+  recommendations: "",
   owner: "",
   status: "Open",
   comments: "",
-  mode,
   actionId: "",
 });

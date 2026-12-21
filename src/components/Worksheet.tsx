@@ -1,12 +1,21 @@
-// The HAZID worksheet of a node: a spreadsheet-like table with keyboard navigation (Tab, Enter,
-// arrows), multi-safeguard cells, "continue hazard" rows, fill-down and autocomplete.
-import { useLayoutEffect, useMemo, useRef } from "react";
+// The HAZID worksheet of a node. Each line is one hazard, cause, consequence and safeguard, all
+// coded (H-, CA-, CO-, SG-). Consecutive lines that refer to the same hazard, cause and
+// consequence are shown as merged groups, like a spreadsheet with merged cells:
+//
+//   H-001 │ CA-001 │ CO-001  L S risk │ SG-001  res. risk │ recommendation …
+//         │        │                  │ SG-002  res. risk │
+//         │ CA-002 │ CO-001  L S risk │ SG-002  res. risk │
+//
+// Keyboard: Tab/Enter/arrows move as in a spreadsheet, Alt+Enter adds a line under the hazard,
+// cause or consequence of the current column, ⌘D makes a cell the same as the line above.
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { dispatch, useCommands, useKeyMap } from "../bus";
 import { newRow, uid } from "../defaults";
+import { createItem, groupStarts, spanOf, usage, type Level } from "../groups";
 import { formatBinding, hint, match } from "../keymap";
 import { riskClass, rowRefs } from "../risk";
-import { buildIndex, normKey } from "../suggest";
-import { STATUSES, type Node, type Row, type Study } from "../types";
+import { buildIndex, normKey, type Entry } from "../suggest";
+import { ITEM_FIELD, ITEM_LABEL, STATUSES, type Item, type ItemKind, type Node, type Row, type Study } from "../types";
 import { LevelSelect, RiskBadge } from "./fields";
 import { GridText } from "./GridText";
 
@@ -16,12 +25,12 @@ const COLS = [
   "hazard",
   "cause",
   "consequence",
-  "safeguards",
   "likelihood",
   "severity",
-  "recommendations",
+  "safeguard",
   "residualLikelihood",
   "residualSeverity",
+  "recommendations",
   "owner",
   "status",
   "comments",
@@ -29,6 +38,29 @@ const COLS = [
 type Col = (typeof COLS)[number];
 const C = Object.fromEntries(COLS.map((k, i) => [k, i])) as Record<Col, number>;
 const LAST = COLS.length - 1;
+
+/** Group level a column belongs to; 3 = the line itself. */
+const LEVEL: Record<Col, Level | 3> = {
+  scenario: 0,
+  mode: 0,
+  hazard: 0,
+  cause: 1,
+  consequence: 2,
+  likelihood: 2,
+  severity: 2,
+  safeguard: 3,
+  residualLikelihood: 3,
+  residualSeverity: 3,
+  recommendations: 3,
+  owner: 3,
+  status: 3,
+  comments: 3,
+};
+
+const KIND_OF: Partial<Record<Col, ItemKind>> = { hazard: "hazard", cause: "cause", consequence: "consequence", safeguard: "safeguard" };
+
+/** What a new line at each level adds. */
+const ADD_LABEL: Record<Level | 3, ItemKind> = { 0: "hazard", 1: "cause", 2: "consequence", 3: "safeguard" };
 
 // Highlights the header of the column holding the focus.
 const COLUMN_FOCUS_CSS = COLS.map(
@@ -40,34 +72,26 @@ interface Props {
   node: Node;
   rows: Row[];
   update: (fn: (s: Study) => Study) => void;
-  /** Mode given to new rows (the worksheet's mode filter). */
+  /** Mode given to new lines (the worksheet's mode filter). */
   mode: string;
   highlightId?: string;
   notify: (text: string) => void;
-  onOpenRow: (row: Row) => void;
+  onOpenItem: (itemId: string) => void;
 }
 
 type Caret = "start" | "end";
 
-export function Worksheet({ study, node, rows, update, mode, highlightId, notify, onOpenRow }: Props) {
+export function Worksheet({ study, node, rows, update, mode, highlightId, notify, onOpenItem }: Props) {
   const km = useKeyMap();
   const table = useRef<HTMLTableElement>(null);
   const pending = useRef<{ cellId: string; caret: Caret } | null>(null);
   const refs = useMemo(() => rowRefs(study), [study.nodes, study.rows]); // eslint-disable-line react-hooks/exhaustive-deps
-  const index = useMemo(() => buildIndex(study), [study.nodes, study.rows]); // eslint-disable-line react-hooks/exhaustive-deps
+  const index = useMemo(() => buildIndex(study), [study.nodes, study.rows, study.items]); // eslint-disable-line react-hooks/exhaustive-deps
+  const uses = useMemo(() => usage(study), [study.rows]); // eslint-disable-line react-hooks/exhaustive-deps
+  const items = useMemo(() => new Map(study.items.map((i) => [i.id, i])), [study.items]);
+  const starts = useMemo(() => groupStarts(rows), [rows]);
   const m = study.matrix;
   const allScenarios = study.categories.flatMap((c) => c.scenarios);
-
-  // Hazards also assessed in other nodes, to point at them from this worksheet.
-  const elsewhere = useMemo(() => {
-    const map = new Map<string, Row[]>();
-    for (const r of study.rows) {
-      if (r.nodeId === node.id || !r.hazard.trim()) continue;
-      const k = normKey(r.hazard);
-      map.set(k, [...(map.get(k) ?? []), r]);
-    }
-    return map;
-  }, [study.rows, node.id]);
 
   // Focus requested by an edit, once the new state is rendered.
   useLayoutEffect(() => {
@@ -82,12 +106,76 @@ export function Worksheet({ study, node, rows, update, mode, highlightId, notify
 
   const focusLater = (cellId: string, caret: Caret = "end") => (pending.current = { cellId, caret });
 
+  /** Lines [a, b) of the group at `level` around visible line `i` (just the line for level 3). */
+  const span = (level: Level | 3, i: number): [number, number] => (level === 3 ? [i, i + 1] : spanOf(starts[level], i));
+  const spanIds = (level: Level | 3, i: number) => {
+    const [a, b] = span(level, i);
+    return new Set(rows.slice(a, b).map((r) => r.id));
+  };
+
   // ---- Edits ----
 
-  const setRow = (id: string, patch: Partial<Row>) =>
-    update((s) => ({ ...s, rows: s.rows.map((r) => (r.id === id ? { ...r, ...patch } : r)) }));
+  const patchRows = (ids: Set<string>, patch: Partial<Row>) =>
+    update((s) => ({ ...s, rows: s.rows.map((r) => (ids.has(r.id) ? { ...r, ...patch } : r)) }));
 
-  /** Inserts `row` after `afterId`, or after the node's last row. */
+  /** Sets a column for the line, or for its whole group when the column belongs to a group. */
+  const setCol = (col: Col, i: number, patch: Partial<Row>) => patchRows(spanIds(LEVEL[col], i), patch);
+
+  /** Typing in a coded cell that has an item edits it, everywhere it is used. */
+  const setItemText = (kind: ItemKind, i: number, text: string) => {
+    const id = rows[i][ITEM_FIELD[kind]];
+    update((s) => ({ ...s, items: s.items.map((it) => (it.id === id ? { ...it, text } : it)) }));
+  };
+
+  /**
+   * Text typed in an empty coded cell, when the cell is left: an existing item with the same text is
+   * linked (same thing, same code); otherwise a new item gets the next code.
+   */
+  const commitNew = (kind: ItemKind, i: number, text: string) => {
+    if (!text.trim() || !rows[i]) return;
+    const field = ITEM_FIELD[kind];
+    const ids = spanIds(LEVEL[kind], i);
+    const same = study.items.find((it) => it.kind === kind && normKey(it.text) === normKey(text));
+    if (same) {
+      patchRows(ids, { [field]: same.id } as Partial<Row>);
+      notify(`Linked to ${same.code} (same ${ITEM_LABEL[kind].toLowerCase()})`);
+      return;
+    }
+    update((s) => {
+      const [next, item] = createItem(s, kind, text.trim());
+      return { ...next, rows: next.rows.map((r) => (ids.has(r.id) ? { ...r, [field]: item.id } : r)) };
+    });
+  };
+
+  /** Links the line (or its group) to an existing item. */
+  const link = (kind: ItemKind, i: number, itemId: string) => {
+    setCol(kind, i, { [ITEM_FIELD[kind]]: itemId } as Partial<Row>);
+    focusLater(`${rows[span(LEVEL[kind], i)[0]].id}:${kind}`);
+  };
+
+  /** Gives this group its own copy of a shared item (new code), so editing it no longer changes the others. */
+  const separate = (kind: ItemKind, i: number) => {
+    const field = ITEM_FIELD[kind];
+    const old = items.get(rows[i][field]);
+    if (!old) return;
+    const ids = spanIds(LEVEL[kind], i);
+    let code = "";
+    update((s) => {
+      const [next, item] = createItem(s, kind, old.text);
+      code = item.code;
+      return { ...next, rows: next.rows.map((r) => (ids.has(r.id) ? { ...r, [field]: item.id } : r)) };
+    });
+    notify(`Now ${code}, separate from ${old.code}`);
+  };
+
+  /** Leaving a coded cell empty removes the link (an unused item is dropped). */
+  const blurItem = (kind: ItemKind, i: number) => {
+    const field = ITEM_FIELD[kind];
+    const item = items.get(rows[i]?.[field] ?? "");
+    if (item && !item.text.trim()) setCol(kind, i, { [field]: "" } as Partial<Row>);
+  };
+
+  /** Inserts `row` in the study right after the line with id `afterId` (or after the node's last line). */
   const insert = (row: Row, afterId?: string) =>
     update((s) => {
       let at = afterId ? s.rows.findIndex((r) => r.id === afterId) + 1 : 0;
@@ -98,20 +186,25 @@ export function Worksheet({ study, node, rows, update, mode, highlightId, notify
       return { ...s, rows: [...s.rows.slice(0, at), row, ...s.rows.slice(at)] };
     });
 
-  const addRow = (afterId?: string, focusCol: Col = "hazard") => {
-    const after = afterId ? study.rows.find((r) => r.id === afterId) : undefined;
-    const row = newRow(node.id, "", mode || after?.mode || "");
-    insert(row, afterId);
-    focusLater(`${row.id}:${focusCol}`);
-  };
-
-  /** New row below with the same scenario, hazard, cause and consequence, ready for another safeguard set. */
-  const continueRow = (fromId?: string) => {
-    const from = study.rows.find((r) => r.id === fromId) ?? rows[rows.length - 1];
-    if (!from) return addRow();
-    const row: Row = { ...newRow(node.id, from.scenario, from.mode), hazard: from.hazard, cause: from.cause, consequence: from.consequence };
-    insert(row, from.id);
-    focusLater(`${row.id}:safeguards:0`);
+  /**
+   * A new line below the group at `level` of line `i`: another hazard (0), cause (1), consequence (2)
+   * or safeguard (3). It copies what it shares with the group above, so it joins it.
+   */
+  const newLine = (level: Level | 3, i?: number) => {
+    if (i == null || !rows[i]) {
+      const row = newRow(node.id, "", mode);
+      insert(row);
+      focusLater(`${row.id}:hazard`);
+      return;
+    }
+    const src = rows[i];
+    const end = span(level, i)[1] - 1;
+    const row = newRow(node.id, "", mode || src.mode);
+    if (level >= 1) Object.assign(row, { scenario: src.scenario, mode: src.mode, hazardId: src.hazardId });
+    if (level >= 2) row.causeId = src.causeId;
+    if (level >= 3) Object.assign(row, { consequenceId: src.consequenceId, likelihood: src.likelihood, severity: src.severity });
+    insert(row, rows[end].id);
+    focusLater(`${row.id}:${ADD_LABEL[level]}`);
   };
 
   const duplicate = (id: string, col: string) => {
@@ -126,12 +219,12 @@ export function Worksheet({ study, node, rows, update, mode, highlightId, notify
     const i = rows.findIndex((r) => r.id === id);
     const neighbour = rows[i + 1] ?? rows[i - 1];
     update((s) => ({ ...s, rows: s.rows.filter((r) => r.id !== id) }));
-    if (neighbour && col) focusLater(`${neighbour.id}:${col.startsWith("safeguards") ? "safeguards:0" : col}`);
+    if (neighbour && col) focusLater(`${neighbour.id}:${col}`);
     const undoKey = km.undo?.[0];
-    notify(`Row ${refs.get(id) ?? ""} deleted${undoKey ? ` — ${formatBinding(undoKey)} to undo` : ""}`);
+    notify(`Line ${refs.get(id) ?? ""} deleted${undoKey ? ` — ${formatBinding(undoKey)} to undo` : ""}`);
   };
 
-  /** Swaps a row with the visible row above or below. */
+  /** Swaps a line with the visible line above or below. */
   const move = (id: string, dir: -1 | 1, col?: string) => {
     const i = rows.findIndex((r) => r.id === id);
     const other = rows[i + dir];
@@ -146,68 +239,60 @@ export function Worksheet({ study, node, rows, update, mode, highlightId, notify
     if (col) focusLater(`${id}:${col}`);
   };
 
-  /** Copies the cell above (in this worksheet) into a row. */
-  const fillDown = (id: string, col: Col) => {
-    const i = rows.findIndex((r) => r.id === id);
-    const above = rows[i - 1];
-    if (!above) return notify("No row above to copy from");
-    const value = above[col];
-    setRow(id, { [col]: Array.isArray(value) ? [...value] : value } as Partial<Row>);
-  };
-
-  /** Uses a hazard from another row and copies its description into the empty cells of this one. */
-  const fillRowFrom = (targetId: string, sourceId: string, hazard: string) => {
-    const src = study.rows.find((r) => r.id === sourceId);
-    if (!src) return;
-    update((s) => ({
-      ...s,
-      rows: s.rows.map((r) => {
-        if (r.id !== targetId) return r;
-        const hasSafeguards = r.safeguards.some((x) => x.trim());
-        return {
-          ...r,
-          hazard,
-          scenario: r.scenario || src.scenario,
-          cause: r.cause || src.cause,
-          consequence: r.consequence || src.consequence,
-          safeguards: hasSafeguards ? r.safeguards : [...src.safeguards],
-          likelihood: r.likelihood ?? src.likelihood,
-          severity: r.severity ?? src.severity,
-        };
-      }),
-    }));
-    notify(`Filled from row ${refs.get(sourceId)}`);
+  /** Makes a cell the same as the line above its group: a coded cell links the same item. */
+  const fillDown = (i: number, col: Col) => {
+    const [a] = span(LEVEL[col], i);
+    const above = rows[a - 1];
+    if (!above) return notify("No line above to copy from");
+    const kind = KIND_OF[col];
+    if (kind) return link(kind, i, above[ITEM_FIELD[kind]]);
+    const patch: Partial<Row> =
+      col === "likelihood" || col === "severity"
+        ? { likelihood: above.likelihood, severity: above.severity }
+        : col === "residualLikelihood" || col === "residualSeverity"
+          ? { residualLikelihood: above.residualLikelihood, residualSeverity: above.residualSeverity }
+          : ({ [col]: above[col as keyof Row] } as Partial<Row>);
+    setCol(col, i, patch);
   };
 
   // ---- Keyboard ----
 
-  const cellAt = (r: number, c: number, item: "first" | "last" | number = "first") => {
-    const els = table.current?.querySelectorAll<HTMLElement>(`[data-r="${r}"][data-c="${c}"]`);
-    if (!els || els.length === 0) return null;
-    if (item === "first") return els[0];
-    if (item === "last") return els[els.length - 1];
-    return els[Math.min(item, els.length - 1)];
+  /** The cell of column `c` that covers line `r` (merged cells cover several lines). */
+  const cellAt = (r: number, c: number): HTMLElement | null => {
+    const els = table.current?.querySelectorAll<HTMLElement>(`[data-c="${c}"]`) ?? [];
+    for (const el of els) {
+      const r0 = Number(el.dataset.r);
+      if (r >= r0 && r < r0 + Number(el.dataset.span ?? 1)) return el;
+    }
+    return null;
+  };
+  /** First cell that starts on line `r` (skipping merged cells that began above). */
+  const firstOnLine = (r: number) => {
+    for (let c = 0; c <= LAST; c++) {
+      const el = cellAt(r, c);
+      if (el && Number(el.dataset.r) === r) return el;
+    }
+    return null;
   };
 
   const go = (from: HTMLElement, how: "next" | "prev" | "down" | "up"): boolean => {
     const r = Number(from.dataset.r);
+    const n = Number(from.dataset.span ?? 1);
     const c = Number(from.dataset.c);
-    const i = from.dataset.i != null ? Number(from.dataset.i) : undefined;
-    const items = table.current?.querySelectorAll(`[data-r="${r}"][data-c="${c}"]`).length ?? 1;
     let target: HTMLElement | null = null;
-    if (how === "next") target = c < LAST ? cellAt(r, c + 1) : cellAt(r + 1, 0);
-    if (how === "prev") target = c > 0 ? cellAt(r, c - 1, "last") : cellAt(r - 1, LAST, "last");
-    if (how === "down") target = i != null && i < items - 1 ? cellAt(r, c, i + 1) : cellAt(r + 1, c, "first");
-    if (how === "up") target = i != null && i > 0 ? cellAt(r, c, i - 1) : cellAt(r - 1, c, "last");
+    if (how === "next") target = c < LAST ? cellAt(r, c + 1) : firstOnLine(r + n);
+    if (how === "prev") target = c > 0 ? cellAt(r, c - 1) : cellAt(r - 1, LAST);
+    if (how === "down") target = cellAt(r + n, c);
+    if (how === "up") target = cellAt(r - 1, c);
     if (!target) {
-      // Tab past the last cell starts a new row, as in a word-processor table.
-      if (how === "next" && r === rows.length - 1) {
-        addRow(rows[r].id, "scenario");
+      // Tab past the last cell starts a new hazard line, as in a word-processor table.
+      if (how === "next" && r + n >= rows.length) {
+        newLine(0, rows.length - 1);
         return true;
       }
       return false;
     }
-    focusEl(target, how === "prev" ? "end" : "end");
+    focusEl(target, "end");
     return true;
   };
 
@@ -226,7 +311,13 @@ export function Worksheet({ study, node, rows, update, mode, highlightId, notify
       go(el, nav[cmd]);
       return;
     }
-    if (cmd && cmd !== "ws-newline" && cmd !== "ws-cancel") {
+    // Alt+Enter on a rating or list cell adds a line at that column's level (text cells handle it themselves).
+    if (cmd === "ws-newline" && el instanceof HTMLSelectElement) {
+      e.preventDefault();
+      newLine(LEVEL[COLS[Number(el.dataset.c)]], Number(el.dataset.r));
+      return;
+    }
+    if (cmd && cmd !== "ws-newline" && cmd !== "ws-cancel" && cmd !== "ws-linebreak") {
       e.preventDefault();
       dispatch(cmd, "key");
       return;
@@ -248,21 +339,23 @@ export function Worksheet({ study, node, rows, update, mode, highlightId, notify
     if (!id.startsWith("ws-")) return false;
     const el = document.activeElement as HTMLElement | null;
     const inSheet = !!el && !!table.current?.contains(el) && el.dataset.c != null;
-    const rowId = inSheet ? el.closest<HTMLElement>("[data-rowid]")?.dataset.rowid : undefined;
-    const col = inSheet ? (el.dataset.cellid ?? "").split(":").slice(1).join(":") : "";
-    const colKey = COLS[Number(el?.dataset.c)] as Col | undefined;
+    const i = inSheet ? Number(el.dataset.r) : -1;
+    const rowId = inSheet ? rows[i]?.id : undefined;
+    const col = inSheet ? (COLS[Number(el.dataset.c)] as Col) : undefined;
     switch (id) {
       case "ws-add-row":
-        addRow(rowId);
+        newLine(0, rowId ? i : rows.length - 1);
         return true;
       case "ws-continue":
-        continueRow(rowId);
+        if (rowId) newLine(3, i);
+        else if (rows.length) newLine(3, rows.length - 1);
+        else newLine(0);
         return true;
     }
-    if (!rowId || !colKey) return id === "ws-fill-down" || id === "ws-delete-row" ? (notify("Select a cell in the worksheet first"), true) : false;
+    if (!rowId || !col) return id === "ws-fill-down" || id === "ws-delete-row" ? (notify("Select a cell in the worksheet first"), true) : false;
     switch (id) {
       case "ws-fill-down":
-        fillDown(rowId, colKey);
+        fillDown(i, col);
         return true;
       case "ws-duplicate":
         duplicate(rowId, col);
@@ -282,9 +375,9 @@ export function Worksheet({ study, node, rows, update, mode, highlightId, notify
 
   /** A click on a cell's empty area edits the cell, like clicking the cell in a spreadsheet. */
   const onCellMouseDown = (e: React.MouseEvent<HTMLTableCellElement>) => {
-    if (e.target !== e.currentTarget) return;
-    const editors = e.currentTarget.querySelectorAll<HTMLElement>("[data-c]");
-    const el = editors[editors.length - 1];
+    const t = e.target as HTMLElement;
+    if (t !== e.currentTarget && !t.classList.contains("cell-pad") && !t.classList.contains("item-cell")) return;
+    const el = e.currentTarget.querySelector<HTMLElement>("[data-c]");
     if (!el) return;
     e.preventDefault();
     focusEl(el, "end");
@@ -297,9 +390,54 @@ export function Worksheet({ study, node, rows, update, mode, highlightId, notify
     }
   };
 
-  const fillHint = formatBinding(km["ws-fill-down"]?.[0] ?? "Mod+D");
-  const sameAsAbove = (r: Row, prev: Row | undefined, col: Col) =>
-    !!prev && prev.hazard.trim() !== "" && prev.hazard === r.hazard && prev.scenario === r.scenario && prev[col] === r[col];
+  const fillKey = formatBinding(km["ws-fill-down"]?.[0] ?? "Mod+D");
+  const newLineKey = formatBinding(km["ws-newline"]?.[0] ?? "Alt+Enter");
+
+  /** A merged cell for a group level: rendered on the group's first line only. */
+  const groupCell = (level: Level, i: number, className: string, children: React.ReactNode, key: string) => {
+    if (!starts[level][i]) return null;
+    const [a, b] = spanOf(starts[level], i);
+    return (
+      <td key={key} rowSpan={b - a} className={`${className} grp grp-${level}`} onMouseDown={onCellMouseDown}>
+        {children}
+      </td>
+    );
+  };
+
+  const itemCell = (kind: ItemKind, i: number) => {
+    const r = rows[i];
+    const level = LEVEL[kind];
+    const [a, b] = span(level, i);
+    const id = r[ITEM_FIELD[kind]];
+    const item = items.get(id);
+    const inGroup = new Set(rows.slice(a, b).map((x) => x.id));
+    const elsewhere = item ? (uses.get(item.id) ?? []).filter((x) => !inGroup.has(x.id)).map((x) => refs.get(x.id) ?? "") : [];
+    const above = rows[a - 1];
+    const aboveItem = above && !item ? items.get(above[ITEM_FIELD[kind]]) : undefined;
+    return (
+      <ItemCell
+        kind={kind}
+        item={item}
+        elsewhere={elsewhere}
+        cellId={`${r.id}:${kind}`}
+        r={a}
+        span={b - a}
+        c={C[kind]}
+        rowId={r.id}
+        entries={index[kind]}
+        placeholder={aboveItem ? `${fillKey}: same as above (${aboveItem.code})` : `Type, or pick an existing ${ITEM_LABEL[kind].toLowerCase()}`}
+        onText={(t) => setItemText(kind, i, t)}
+        onCommitNew={(t) => commitNew(kind, i, t)}
+        onPick={(e) => e.itemId && link(kind, i, e.itemId)}
+        onBlur={() => blurItem(kind, i)}
+        onNewLine={() => newLine(level, i)}
+        onSeparate={() => separate(kind, i)}
+        onOpen={() => item && onOpenItem(item.id)}
+        addLabel={ADD_LABEL[level]}
+        newLineKey={newLineKey}
+      />
+    );
+  };
 
   return (
     <div className="sheet-wrap">
@@ -313,14 +451,14 @@ export function Worksheet({ study, node, rows, update, mode, highlightId, notify
             <th data-c={C.hazard}>Hazard</th>
             <th data-c={C.cause}>Cause</th>
             <th data-c={C.consequence}>Consequence</th>
-            <th className="c-sg" data-c={C.safeguards}>Existing safeguards</th>
-            <th className="c-lvl" title="Likelihood" data-c={C.likelihood}>L</th>
-            <th className="c-lvl" title="Severity" data-c={C.severity}>S</th>
-            <th className="c-risk">Risk</th>
+            <th className="c-lvl" title="Initial likelihood" data-c={C.likelihood}>L</th>
+            <th className="c-lvl" title="Initial severity" data-c={C.severity}>S</th>
+            <th className="c-risk" title="Initial risk, before safeguards">Risk</th>
+            <th className="c-sg" data-c={C.safeguard}>Safeguard</th>
+            <th className="c-lvl" title="Residual likelihood with this safeguard" data-c={C.residualLikelihood}>Res. L</th>
+            <th className="c-lvl" title="Residual severity with this safeguard" data-c={C.residualSeverity}>Res. S</th>
+            <th className="c-risk" title="Residual risk with this safeguard">Res. risk</th>
             <th data-c={C.recommendations}>Recommendations</th>
-            <th className="c-lvl" title="Residual likelihood" data-c={C.residualLikelihood}>Res. L</th>
-            <th className="c-lvl" title="Residual severity" data-c={C.residualSeverity}>Res. S</th>
-            <th className="c-risk">Res. risk</th>
             <th className="c-owner" data-c={C.owner}>Owner</th>
             <th className="c-status" data-c={C.status}>Status</th>
             <th data-c={C.comments}>Comments</th>
@@ -328,46 +466,42 @@ export function Worksheet({ study, node, rows, update, mode, highlightId, notify
           </tr>
         </thead>
         <tbody>
-          {rows.map((r, ri) => {
-            const prev = rows[ri - 1];
-            const continued = sameAsAbove(r, prev, "hazard");
+          {rows.map((r, i) => {
             const id = (col: string) => `${r.id}:${col}`;
-            const text = (col: "hazard" | "cause" | "consequence" | "recommendations" | "owner" | "comments") => (
+            const hSpan = span(0, i);
+            const qSpan = span(2, i);
+            const text = (col: "recommendations" | "owner" | "comments") => (
               <GridText
                 cellId={id(col)}
-                r={ri}
+                r={i}
                 c={C[col]}
                 rowId={r.id}
                 value={r[col]}
-                onChange={(v) => setRow(r.id, { [col]: v })}
+                onChange={(v) => patchRows(new Set([r.id]), { [col]: v })}
                 entries={index[col]}
-                placeholder={
-                  prev && prev[col].trim() && !r[col] && (col === "hazard" || col === "cause" || col === "consequence")
-                    ? `${fillHint} copies: ${prev[col].slice(0, 80)}`
-                    : undefined
-                }
-                onFillRow={col === "hazard" ? (src, t) => fillRowFrom(r.id, src, t) : undefined}
               />
             );
-            const others = r.hazard.trim() ? elsewhere.get(normKey(r.hazard)) : undefined;
+            // The last line of a hazard group gets a stronger bottom border.
+            const groupEnd = i + 1 < rows.length && starts[0][i + 1];
             return (
               <tr
                 key={r.id}
                 id={`row-${r.id}`}
                 data-rowid={r.id}
-                className={`${r.id === highlightId ? "highlight" : ""} ${continued ? "continued" : ""}`}
+                className={`${r.id === highlightId ? "highlight" : ""} ${groupEnd ? "group-end" : ""}`}
               >
-                <td className="c-ref ref" title={continued ? "Continues the hazard of the row above" : undefined}>
-                  {refs.get(r.id)}
-                  {continued && <span className="cont-mark">↳</span>}
-                </td>
-                <td className={`c-gw ${sameAsAbove(r, prev, "scenario") ? "same" : ""}`} onMouseDown={onCellMouseDown}>
+                <td className="c-ref ref">{refs.get(r.id)}</td>
+                {groupCell(
+                  0,
+                  i,
+                  "c-gw",
                   <select
                     value={r.scenario}
                     data-cellid={id("scenario")}
-                    data-r={ri}
+                    data-r={hSpan[0]}
+                    data-span={hSpan[1] - hSpan[0]}
                     data-c={C.scenario}
-                    onChange={(e) => setRow(r.id, { scenario: e.target.value })}
+                    onChange={(e) => setCol("scenario", i, { scenario: e.target.value })}
                   >
                     <option value="">–</option>
                     {study.categories.map((cat) => (
@@ -380,16 +514,21 @@ export function Worksheet({ study, node, rows, update, mode, highlightId, notify
                       </optgroup>
                     ))}
                     {r.scenario && !allScenarios.some((sc) => sc.name === r.scenario) && <option value={r.scenario}>{r.scenario}</option>}
-                  </select>
-                </td>
-                <td className="c-mode" onMouseDown={onCellMouseDown}>
+                  </select>,
+                  "scenario",
+                )}
+                {groupCell(
+                  0,
+                  i,
+                  "c-mode",
                   <select
                     value={r.mode}
                     data-cellid={id("mode")}
-                    data-r={ri}
+                    data-r={hSpan[0]}
+                    data-span={hSpan[1] - hSpan[0]}
                     data-c={C.mode}
                     title={r.mode || "Applies to every operating mode"}
-                    onChange={(e) => setRow(r.id, { mode: e.target.value })}
+                    onChange={(e) => setCol("mode", i, { mode: e.target.value })}
                   >
                     <option value="">All modes</option>
                     {study.modes.map((md) => (
@@ -398,83 +537,77 @@ export function Worksheet({ study, node, rows, update, mode, highlightId, notify
                       </option>
                     ))}
                     {r.mode && !study.modes.includes(r.mode) && <option value={r.mode}>{r.mode}</option>}
-                  </select>
-                </td>
-                <td className={sameAsAbove(r, prev, "hazard") ? "same" : ""} onMouseDown={onCellMouseDown}>
-                  {text("hazard")}
-                  {others && (
-                    <button
-                      className="also-in"
-                      title={`The same hazard is assessed in ${others.map((o) => refs.get(o.id)).join(", ")}. Click to open the first.`}
-                      onClick={() => onOpenRow(others[0])}
-                    >
-                      Also in {others.slice(0, 3).map((o) => refs.get(o.id)).join(", ")}
-                      {others.length > 3 && ` +${others.length - 3}`}
-                    </button>
-                  )}
-                </td>
-                <td className={sameAsAbove(r, prev, "cause") ? "same" : ""} onMouseDown={onCellMouseDown}>{text("cause")}</td>
-                <td className={sameAsAbove(r, prev, "consequence") ? "same" : ""} onMouseDown={onCellMouseDown}>{text("consequence")}</td>
-                <td className="c-sg" onMouseDown={onCellMouseDown}>
-                  <Safeguards
-                    row={r}
-                    ri={ri}
-                    entries={index.safeguards}
-                    onChange={(items) => setRow(r.id, { safeguards: items })}
-                    focusLater={focusLater}
-                    newlineKey={formatBinding(km["ws-newline"]?.[0] ?? "Alt+Enter")}
-                  />
-                </td>
-                <td className="c-lvl">
+                  </select>,
+                  "mode",
+                )}
+                {groupCell(0, i, "c-item", itemCell("hazard", i), "hazard")}
+                {groupCell(1, i, "c-item", itemCell("cause", i), "cause")}
+                {groupCell(2, i, "c-item", itemCell("consequence", i), "consequence")}
+                {groupCell(
+                  2,
+                  i,
+                  "c-lvl",
                   <LevelSelect
-                    title="Likelihood"
+                    title="Initial likelihood"
                     levels={m.likelihood}
                     value={r.likelihood}
-                    onChange={(v) => setRow(r.id, { likelihood: v })}
-                    cell={{ cellId: id("likelihood"), r: ri, c: C.likelihood }}
+                    onChange={(v) => setCol("likelihood", i, { likelihood: v })}
+                    cell={{ cellId: id("likelihood"), r: qSpan[0], span: qSpan[1] - qSpan[0], c: C.likelihood }}
+                  />,
+                  "l",
+                )}
+                {groupCell(
+                  2,
+                  i,
+                  "c-lvl",
+                  <LevelSelect
+                    title="Initial severity"
+                    levels={m.severity}
+                    value={r.severity}
+                    onChange={(v) => setCol("severity", i, { severity: v })}
+                    cell={{ cellId: id("severity"), r: qSpan[0], span: qSpan[1] - qSpan[0], c: C.severity }}
+                  />,
+                  "s",
+                )}
+                {starts[2][i] && (
+                  <td className="c-risk grp" rowSpan={qSpan[1] - qSpan[0]}>
+                    <RiskBadge cls={riskClass(m, r.likelihood, r.severity)} />
+                  </td>
+                )}
+                <td className="c-sg c-item" onMouseDown={onCellMouseDown}>
+                  {itemCell("safeguard", i)}
+                </td>
+                <td className="c-lvl">
+                  <LevelSelect
+                    title="Residual likelihood with this safeguard"
+                    levels={m.likelihood}
+                    value={r.residualLikelihood}
+                    onChange={(v) => patchRows(new Set([r.id]), { residualLikelihood: v })}
+                    cell={{ cellId: id("residualLikelihood"), r: i, c: C.residualLikelihood }}
                   />
                 </td>
                 <td className="c-lvl">
                   <LevelSelect
-                    title="Severity"
+                    title="Residual severity with this safeguard"
                     levels={m.severity}
-                    value={r.severity}
-                    onChange={(v) => setRow(r.id, { severity: v })}
-                    cell={{ cellId: id("severity"), r: ri, c: C.severity }}
+                    value={r.residualSeverity}
+                    onChange={(v) => patchRows(new Set([r.id]), { residualSeverity: v })}
+                    cell={{ cellId: id("residualSeverity"), r: i, c: C.residualSeverity }}
                   />
                 </td>
-                <td className="c-risk"><RiskBadge cls={riskClass(m, r.likelihood, r.severity)} /></td>
+                <td className="c-risk"><RiskBadge cls={riskClass(m, r.residualLikelihood, r.residualSeverity)} /></td>
                 <td className="c-rec" onMouseDown={onCellMouseDown}>
                   {r.actionId && r.recommendations.trim() && <span className="action-id" title="Action identifier">{r.actionId}</span>}
                   {text("recommendations")}
                 </td>
-                <td className="c-lvl">
-                  <LevelSelect
-                    title="Residual likelihood"
-                    levels={m.likelihood}
-                    value={r.residualLikelihood}
-                    onChange={(v) => setRow(r.id, { residualLikelihood: v })}
-                    cell={{ cellId: id("residualLikelihood"), r: ri, c: C.residualLikelihood }}
-                  />
-                </td>
-                <td className="c-lvl">
-                  <LevelSelect
-                    title="Residual severity"
-                    levels={m.severity}
-                    value={r.residualSeverity}
-                    onChange={(v) => setRow(r.id, { residualSeverity: v })}
-                    cell={{ cellId: id("residualSeverity"), r: ri, c: C.residualSeverity }}
-                  />
-                </td>
-                <td className="c-risk"><RiskBadge cls={riskClass(m, r.residualLikelihood, r.residualSeverity)} /></td>
                 <td className="c-owner" onMouseDown={onCellMouseDown}>{text("owner")}</td>
                 <td className="c-status" onMouseDown={onCellMouseDown}>
                   <select
                     value={r.status}
                     data-cellid={id("status")}
-                    data-r={ri}
+                    data-r={i}
                     data-c={C.status}
-                    onChange={(e) => setRow(r.id, { status: e.target.value })}
+                    onChange={(e) => patchRows(new Set([r.id]), { status: e.target.value })}
                   >
                     {STATUSES.map((s) => (
                       <option key={s}>{s}</option>
@@ -484,29 +617,24 @@ export function Worksheet({ study, node, rows, update, mode, highlightId, notify
                 </td>
                 <td onMouseDown={onCellMouseDown}>{text("comments")}</td>
                 <td className="c-tools row-tools">
-                  <button className="icon-btn" tabIndex={-1} title={`Move up${hint(km, "ws-move-up")}`} disabled={ri === 0} onClick={() => move(r.id, -1)}>↑</button>
-                  <button className="icon-btn" tabIndex={-1} title={`Move down${hint(km, "ws-move-down")}`} disabled={ri === rows.length - 1} onClick={() => move(r.id, 1)}>↓</button>
-                  <button className="icon-btn" tabIndex={-1} title={`Continue this hazard in a new row${hint(km, "ws-continue")}`} onClick={() => continueRow(r.id)}>⤵</button>
-                  <button className="icon-btn" tabIndex={-1} title={`Insert blank row below${hint(km, "ws-add-row")}`} onClick={() => addRow(r.id)}>+</button>
-                  <button className="icon-btn danger" tabIndex={-1} title={`Delete row${hint(km, "ws-delete-row")}`} onClick={() => remove(r.id)}>×</button>
+                  <button className="icon-btn" tabIndex={-1} title={`Move line up${hint(km, "ws-move-up")}`} disabled={i === 0} onClick={() => move(r.id, -1)}>↑</button>
+                  <button className="icon-btn" tabIndex={-1} title={`Move line down${hint(km, "ws-move-down")}`} disabled={i === rows.length - 1} onClick={() => move(r.id, 1)}>↓</button>
+                  <button className="icon-btn" tabIndex={-1} title={`Another safeguard for this consequence${hint(km, "ws-continue")}`} onClick={() => newLine(3, i)}>+</button>
+                  <button className="icon-btn danger" tabIndex={-1} title={`Delete line${hint(km, "ws-delete-row")}`} onClick={() => remove(r.id)}>×</button>
                 </td>
               </tr>
             );
           })}
         </tbody>
       </table>
-      {rows.length === 0 && <p className="empty-note">No scenarios yet. Pick a hazardous scenario above or add a blank row.</p>}
+      {rows.length === 0 && <p className="empty-note">No lines yet. Pick a hazardous scenario above or add a hazard.</p>}
       <div className="sheet-foot">
-        <button className="link-btn" onClick={() => addRow(rows[rows.length - 1]?.id)}>
-          + Add row <span className="kbd-hint">{hint(km, "ws-add-row").trim()}</span>
+        <button className="link-btn" onClick={() => newLine(0, rows.length - 1)}>
+          + New hazard <span className="kbd-hint">{hint(km, "ws-add-row").trim()}</span>
         </button>
-        {rows.length > 0 && (
-          <button className="link-btn" onClick={() => continueRow(rows[rows.length - 1].id)}>
-            ⤵ Continue last hazard <span className="kbd-hint">{hint(km, "ws-continue").trim()}</span>
-          </button>
-        )}
         <span className="muted sheet-tips">
-          <kbd>{formatBinding("Tab")}</kbd> / <kbd>{formatBinding("Enter")}</kbd> move · <kbd>{formatBinding(km["ws-newline"]?.[0] ?? "Alt+Enter")}</kbd> new line or safeguard · <kbd>{fillHint}</kbd> copy from row above
+          One line = one cause, consequence and safeguard · <kbd>{newLineKey}</kbd> another cause / consequence / safeguard in the
+          same group · <kbd>{fillKey}</kbd> same as the line above · lines with the same codes are grouped
         </span>
       </div>
     </div>
@@ -521,72 +649,94 @@ function focusEl(el: HTMLElement, caret: Caret) {
   }
 }
 
-/** One editable line per safeguard; Alt+Enter adds the next one. */
-function Safeguards(props: {
-  row: Row;
-  ri: number;
-  entries: ReturnType<typeof buildIndex>["safeguards"];
-  onChange: (items: string[]) => void;
-  focusLater: (cellId: string, caret?: Caret) => void;
-  newlineKey: string;
+/** A coded hazard, cause, consequence or safeguard: code, shared-use marker and its text. */
+function ItemCell(props: {
+  kind: ItemKind;
+  item?: Item;
+  /** References of the lines outside this group that use the same item. */
+  elsewhere: string[];
+  cellId: string;
+  r: number;
+  span: number;
+  c: number;
+  rowId: string;
+  entries: Entry[];
+  placeholder: string;
+  onText: (t: string) => void;
+  /** Text typed in the empty cell, when the cell is left (creates or links the item). */
+  onCommitNew: (t: string) => void;
+  onPick: (e: Entry) => void;
+  onBlur: () => void;
+  onNewLine: () => void;
+  onSeparate: () => void;
+  onOpen: () => void;
+  addLabel: string;
+  newLineKey: string;
 }) {
   const km = useKeyMap();
-  const { row } = props;
-  const items = row.safeguards.length ? row.safeguards : [""];
-  const cellId = (i: number) => `${row.id}:safeguards:${i}`;
-  const many = items.filter((s) => s.trim()).length > 1;
-
-  const set = (i: number, v: string) => props.onChange(items.map((x, j) => (j === i ? v : x)));
-  const insertAfter = (i: number) => {
-    props.onChange([...items.slice(0, i + 1), "", ...items.slice(i + 1)]);
-    props.focusLater(cellId(i + 1));
+  const { item } = props;
+  // Text of a new item, kept here until the cell is left so picking a suggestion uses no code.
+  const [draft, setDraft] = useState("");
+  const commit = () => {
+    if (!item && draft.trim()) props.onCommitNew(draft);
+    setDraft("");
   };
-
   return (
-    <div
-      className="sg-list"
-      onBlur={(e) => {
-        // Leaving the cell drops empty safeguards.
-        if (e.currentTarget.contains(e.relatedTarget as globalThis.Node | null)) return;
-        const kept = items.filter((s) => s.trim());
-        if (kept.length !== row.safeguards.length) props.onChange(kept);
-      }}
-    >
-      {items.map((v, i) => (
-        <div key={i} className="sg-item">
-          {many && <span className="sg-num">{i + 1}</span>}
-          <GridText
-            cellId={cellId(i)}
-            r={props.ri}
-            c={C.safeguards}
-            i={i}
-            rowId={row.id}
-            value={v}
-            entries={props.entries}
-            placeholder={i === items.length - 1 ? `${props.newlineKey} adds another safeguard` : undefined}
-            onChange={(x) => set(i, x)}
-            onKey={(e) => {
-              const cmd = match(km, e, "worksheet");
-              if (cmd === "ws-newline") {
-                e.preventDefault();
-                e.stopPropagation();
-                insertAfter(i);
-                return true;
-              }
-              if (e.key === "Backspace" && v === "" && items.length > 1) {
-                e.preventDefault();
-                e.stopPropagation();
-                props.onChange(items.filter((_, j) => j !== i));
-                props.focusLater(cellId(Math.max(0, i - 1)));
-                return true;
-              }
-              return false;
-            }}
-          />
+    <div className="item-cell">
+      {item && (
+        <div className="item-head">
+          <button className="code-chip" tabIndex={-1} title={`${item.code}: show where it is used`} onMouseDown={(e) => e.preventDefault()} onClick={props.onOpen}>
+            {item.code}
+          </button>
+          {props.elsewhere.length > 0 && (
+            <>
+              <span
+                className="shared-mark"
+                title={`Also used in line(s) ${props.elsewhere.join(", ")}: editing the text changes it everywhere`}
+              >
+                also in {props.elsewhere.slice(0, 2).join(", ")}
+                {props.elsewhere.length > 2 && ` +${props.elsewhere.length - 2}`}
+              </span>
+              <button className="separate-btn" tabIndex={-1} onMouseDown={(e) => e.preventDefault()} onClick={props.onSeparate} title="Give this group its own copy with a new code">
+                Make separate
+              </button>
+            </>
+          )}
         </div>
-      ))}
-      <button className="sg-add" tabIndex={-1} onMouseDown={(e) => e.preventDefault()} onClick={() => insertAfter(items.length - 1)}>
-        + safeguard
+      )}
+      <GridText
+        cellId={props.cellId}
+        r={props.r}
+        span={props.span}
+        c={props.c}
+        rowId={props.rowId}
+        itemId={item?.id}
+        value={item ? item.text : draft}
+        onChange={item ? props.onText : setDraft}
+        onPick={(e) => {
+          setDraft("");
+          props.onPick(e);
+        }}
+        entries={props.entries}
+        placeholder={props.placeholder}
+        onBlur={() => {
+          commit();
+          props.onBlur();
+        }}
+        onKey={(e) => {
+          if (match(km, e, "worksheet") === "ws-newline") {
+            e.preventDefault();
+            e.stopPropagation();
+            commit();
+            props.onNewLine();
+            return true;
+          }
+          return false;
+        }}
+      />
+      <span className="cell-pad" />
+      <button className="group-add" tabIndex={-1} onMouseDown={(e) => e.preventDefault()} onClick={props.onNewLine} title={`New line with another ${props.addLabel} (${props.newLineKey})`}>
+        + {props.addLabel}
       </button>
     </div>
   );

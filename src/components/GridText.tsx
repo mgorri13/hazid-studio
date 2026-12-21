@@ -10,8 +10,8 @@ export interface CellAddress {
   cellId: string;
   r: number;
   c: number;
-  /** Item within a multi-item cell (safeguards). */
-  i?: number;
+  /** Number of worksheet lines the cell covers (merged group cells). */
+  span?: number;
 }
 
 interface Props extends CellAddress {
@@ -21,8 +21,10 @@ interface Props extends CellAddress {
   /** Texts to suggest; none disables autocomplete. */
   entries?: Entry[];
   placeholder?: string;
-  /** Offered on hazard suggestions: copy the other columns of the row the hazard comes from. */
-  onFillRow?: (sourceRowId: string, text: string) => void;
+  /** Item the cell shows (not suggested to itself). */
+  itemId?: string;
+  /** Picking a suggestion of a coded item links to it instead of copying its text. */
+  onPick?: (entry: Entry) => void;
   /** Handles a key first; return true to stop the default handling. */
   onKey?: (e: React.KeyboardEvent<HTMLTextAreaElement>) => boolean;
   onBlur?: (e: React.FocusEvent<HTMLTextAreaElement>) => void;
@@ -47,14 +49,15 @@ export function GridText(props: Props) {
   }, [props.value]);
 
   const list: Suggestion[] = useMemo(
-    () => (focused && typed && props.entries && !props.value.includes("\n") ? suggest(props.entries, props.value, props.rowId) : []),
-    [focused, typed, props.entries, props.value, props.rowId],
+    () => (focused && typed && props.entries && !props.value.includes("\n") ? suggest(props.entries, props.value, props.rowId, props.itemId) : []),
+    [focused, typed, props.entries, props.value, props.rowId, props.itemId],
   );
   const open = list.length > 0;
   const ghost = open && highlight <= 0 && list[0].prefix && !/^\s/.test(props.value) ? list[0].entry.text.slice(props.value.length) : "";
 
   const accept = (s: Suggestion) => {
-    props.onChange(s.entry.text);
+    if (s.entry.itemId && props.onPick) props.onPick(s.entry);
+    else props.onChange(s.entry.text);
     setTyped(false);
     setHighlight(-1);
     requestAnimationFrame(() => {
@@ -85,7 +88,7 @@ export function GridText(props: Props) {
       setTyped(false);
       return;
     }
-    if (cmd === "ws-newline") {
+    if (cmd === "ws-newline" || cmd === "ws-linebreak") {
       stop();
       const el = e.currentTarget;
       const { selectionStart: a, selectionEnd: b, value } = el;
@@ -128,7 +131,7 @@ export function GridText(props: Props) {
         data-cellid={props.cellId}
         data-r={props.r}
         data-c={props.c}
-        data-i={props.i}
+        data-span={props.span ?? 1}
         spellCheck
         onChange={(e) => {
           props.onChange(e.target.value);
@@ -154,7 +157,6 @@ export function GridText(props: Props) {
             highlight={Math.max(highlight, ghost ? 0 : -1)}
             rect={rect}
             onPick={accept}
-            onFillRow={props.onFillRow}
             onHover={setHighlight}
           />,
           document.body,
@@ -168,7 +170,6 @@ function SuggestList(props: {
   highlight: number;
   rect: DOMRect;
   onPick: (s: Suggestion) => void;
-  onFillRow?: (rowId: string, text: string) => void;
   onHover: (i: number) => void;
 }) {
   const { rect } = props;
@@ -181,43 +182,33 @@ function SuggestList(props: {
   };
   return (
     <div className="suggest" style={style} onMouseDown={(e) => e.preventDefault()}>
-      <div className="suggest-head">Used elsewhere in this study</div>
+      <div className="suggest-head">
+        {props.list.some((s) => s.entry.itemId) ? "Already in this study — picking one links to it (same code)" : "Used elsewhere in this study"}
+      </div>
       {props.list.map((s, i) => {
         const t = s.entry.text;
-        const refs = s.entry.sources.map((x) => x.ref).filter(Boolean);
+        const refs = [...new Set(s.entry.sources.map((x) => x.ref).filter(Boolean))];
         return (
           <div
-            key={s.entry.key}
+            key={s.entry.itemId ?? s.entry.key}
             className={`suggest-item ${i === props.highlight ? "active" : ""}`}
             onMouseEnter={() => props.onHover(i)}
             onClick={() => props.onPick(s)}
           >
+            {s.entry.code && <span className="code-chip">{s.entry.code}</span>}
             <span className="suggest-text">
               {t.slice(0, s.at[0])}
               <mark>{t.slice(s.at[0], s.at[1])}</mark>
               {t.slice(s.at[1])}
             </span>
             <span className="suggest-refs" title={refs.join(", ")}>
-              {refs.slice(0, 3).join(", ")}
-              {refs.length > 3 && ` +${refs.length - 3}`}
+              {refs.length === 0 ? "not used yet" : `${refs.length === 1 ? "line" : "lines"} ${refs.slice(0, 3).join(", ")}${refs.length > 3 ? ` +${refs.length - 3}` : ""}`}
             </span>
-            {props.onFillRow && (
-              <button
-                className="suggest-fill"
-                title={`Use this hazard and copy cause, consequence, safeguards and ratings from ${refs[0]} into the empty cells of this row`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  props.onFillRow?.(s.entry.sources[0].rowId, s.entry.text);
-                }}
-              >
-                Fill row from {refs[0]}
-              </button>
-            )}
           </div>
         );
       })}
       <div className="suggest-foot">
-        <span><kbd>{formatBinding("Tab")}</kbd> accept</span>
+        <span><kbd>{formatBinding("Tab")}</kbd> {props.list.some((s) => s.entry.itemId) ? "link" : "accept"}</span>
         <span><kbd>↑</kbd><kbd>↓</kbd> choose</span>
         <span><kbd>Esc</kbd> dismiss</span>
       </div>

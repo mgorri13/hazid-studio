@@ -20,7 +20,28 @@ export interface Study {
   changelog: ChangeEntry[];
   /** Named snapshots of the study. */
   versions: Version[];
+  /** Coded hazards, causes, consequences and safeguards that worksheet lines refer to. */
+  items: Item[];
+  /** Next number for each kind of item code. Numbers are never reused. */
+  nextCodes: Record<ItemKind, number>;
 }
+
+export type ItemKind = "hazard" | "cause" | "consequence" | "safeguard";
+export const ITEM_KINDS: ItemKind[] = ["hazard", "cause", "consequence", "safeguard"];
+export const ITEM_PREFIX: Record<ItemKind, string> = { hazard: "H", cause: "CA", consequence: "CO", safeguard: "SG" };
+export const ITEM_LABEL: Record<ItemKind, string> = { hazard: "Hazard", cause: "Cause", consequence: "Consequence", safeguard: "Safeguard" };
+
+/** A hazard, cause, consequence or safeguard with a code that is the same wherever it is used. */
+export interface Item {
+  id: string;
+  kind: ItemKind;
+  /** e.g. "SG-004". */
+  code: string;
+  text: string;
+}
+
+/** The field of a row that refers to an item of each kind. */
+export const ITEM_FIELD = { hazard: "hazardId", cause: "causeId", consequence: "consequenceId", safeguard: "safeguardId" } as const;
 
 /** Study content that undo, redo and versions act on (everything but the log and the versions). */
 export type StudyContent = Omit<Study, "changelog" | "versions">;
@@ -107,32 +128,38 @@ export interface Node {
 export type Status = "Open" | "In progress" | "Closed";
 export const STATUSES: Status[] = ["Open", "In progress", "Closed"];
 
+/**
+ * One worksheet line: one hazard, cause, consequence and safeguard. Consecutive lines that refer
+ * to the same hazard, cause and consequence form a group (see groups.ts).
+ */
 export interface Row {
   id: string;
   nodeId: string;
   /** Name of a hazardous scenario from the risk database. */
   scenario: string;
-  hazard: string;
-  cause: string;
-  consequence: string;
-  /** One entry per safeguard. */
-  safeguards: string[];
+  /** Operating mode; empty when the line applies to every mode. */
+  mode: string;
+  /** Items this line refers to ("" when not filled in). */
+  hazardId: string;
+  causeId: string;
+  consequenceId: string;
+  safeguardId: string;
+  /** Initial (unmitigated) risk of the cause–consequence scenario; the same on all its lines. */
   likelihood: number | null;
   severity: number | null;
-  recommendations: string;
+  /** Risk once this line's safeguard is credited. */
   residualLikelihood: number | null;
   residualSeverity: number | null;
+  recommendations: string;
   owner: string;
   status: Status | string;
   comments: string;
-  /** Operating mode; empty when the row applies to every mode. */
-  mode: string;
   /** Automatic action id such as "A-004", given when a recommendation is first written. */
   actionId: string;
 }
 
-/** Text fields of a row, in worksheet order. */
-export type RowTextField = "hazard" | "cause" | "consequence" | "recommendations" | "owner" | "comments";
+/** Free-text fields of a line. */
+export type RowTextField = "recommendations" | "owner" | "comments";
 
 export interface RiskCategory {
   id: string;

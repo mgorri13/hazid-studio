@@ -1,20 +1,20 @@
 // Change log: describes what changed between two states of a study, in words a reviewer can read.
 import { uid } from "./defaults";
 import { rowRefs } from "./risk";
-import type { ChangeEntry, Row, Study, StudyContent } from "./types";
+import { ITEM_LABEL, type ChangeEntry, type Row, type Study, type StudyContent } from "./types";
 
 const ROW_FIELDS: [keyof Row, string][] = [
   ["scenario", "Hazardous scenario"],
   ["mode", "Operating mode"],
-  ["hazard", "Hazard"],
-  ["cause", "Cause"],
-  ["consequence", "Consequence"],
-  ["safeguards", "Safeguards"],
+  ["hazardId", "Hazard"],
+  ["causeId", "Cause"],
+  ["consequenceId", "Consequence"],
   ["likelihood", "Likelihood"],
   ["severity", "Severity"],
-  ["recommendations", "Recommendations"],
+  ["safeguardId", "Safeguard"],
   ["residualLikelihood", "Residual likelihood"],
   ["residualSeverity", "Residual severity"],
+  ["recommendations", "Recommendations"],
   ["owner", "Owner"],
   ["status", "Status"],
   ["comments", "Comments"],
@@ -41,10 +41,23 @@ export function contentOf(s: Study): StudyContent {
   return content;
 }
 
+/** Short description of a line for the log: its hazard and consequence codes and texts. */
+function lineSummary(s: StudyContent, r: Row): string {
+  const label = (id: string) => {
+    const it = s.items.find((i) => i.id === id);
+    return it ? `${it.code} ${it.text}`.trim() : "";
+  };
+  return [label(r.hazardId), label(r.consequenceId), label(r.safeguardId)].filter(Boolean).join(" · ") || r.scenario;
+}
+
 function rowValue(s: StudyContent, row: Row, field: keyof Row): string {
   const v = row[field];
-  if (Array.isArray(v)) return v.filter((x) => x.trim()).join("; ");
-  if (v == null) return "";
+  if (v == null || v === "") return "";
+  // Links to items show the code: the item's text has its own log entries.
+  if (field.endsWith("Id") && field !== "actionId") {
+    const it = s.items.find((i) => i.id === v);
+    return it ? `${it.code} ${it.text}`.trim() : "";
+  }
   if (field === "likelihood" || field === "residualLikelihood") return s.matrix.likelihood[(v as number) - 1]?.code ?? String(v);
   if (field === "severity" || field === "residualSeverity") return s.matrix.severity[(v as number) - 1]?.code ?? String(v);
   return String(v);
@@ -121,11 +134,12 @@ export function describeChanges(prev: StudyContent, next: StudyContent): Draft[]
       const old = before.get(r.id);
       const ref = refsAfter.get(r.id) ?? "";
       if (!old) {
-        out.push(entry({ action: "add", target: `Row ${ref}`, nodeId: r.nodeId, rowId: r.id, field: `row.${r.id}`, after: r.hazard || r.scenario }));
+        out.push(entry({ action: "add", target: `Row ${ref}`, nodeId: r.nodeId, rowId: r.id, field: `row.${r.id}`, after: lineSummary(next, r) }));
         continue;
       }
       if (old === r) continue;
       for (const [f, label] of ROW_FIELDS) {
+        if (old[f] === r[f]) continue;
         const a = rowValue(prev, old, f);
         const b = rowValue(next, r, f);
         if (a !== b) out.push(entry({ action: "edit", target: `Row ${ref} · ${label}`, nodeId: r.nodeId, rowId: r.id, field: `row.${r.id}.${f}`, before: clip(a), after: clip(b) }));
@@ -133,11 +147,25 @@ export function describeChanges(prev: StudyContent, next: StudyContent): Draft[]
     }
     for (const r of prev.rows) {
       if (!after.has(r.id)) {
-        out.push(entry({ action: "delete", target: `Row ${refsBefore.get(r.id) ?? ""}`, nodeId: r.nodeId, rowId: r.id, field: `row.${r.id}`, before: r.hazard || r.scenario }));
+        out.push(entry({ action: "delete", target: `Row ${refsBefore.get(r.id) ?? ""}`, nodeId: r.nodeId, rowId: r.id, field: `row.${r.id}`, before: lineSummary(prev, r) }));
       }
     }
     const kept = (rs: Row[]) => rs.filter((r) => before.has(r.id) && after.has(r.id)).map((r) => r.id).join("|");
     if (kept(prev.rows) !== kept(next.rows)) out.push(entry({ action: "move", target: "Row order", field: "rows.order" }));
+  }
+
+  if (prev.items !== next.items) {
+    const before = new Map(prev.items.map((i) => [i.id, i]));
+    const after = new Set(next.items.map((i) => i.id));
+    for (const it of next.items) {
+      const old = before.get(it.id);
+      if (old && old.text !== it.text) {
+        out.push(entry({ action: "edit", target: `${it.code} · ${ITEM_LABEL[it.kind]}`, field: `item.${it.id}`, before: clip(old.text), after: clip(it.text) }));
+      }
+    }
+    for (const it of prev.items) {
+      if (!after.has(it.id)) out.push(entry({ action: "delete", target: `${it.code} · ${ITEM_LABEL[it.kind]}`, field: `item.${it.id}`, before: clip(it.text) }));
+    }
   }
 
   if (prev.attachments !== next.attachments) {

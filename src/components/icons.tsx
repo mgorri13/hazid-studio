@@ -65,6 +65,14 @@ export const Icon = {
       <path d="M2.5 2.5v2.2h2.2M8 5v3l2 1.5" />
     </Svg>
   ),
+  trace: () => (
+    <Svg>
+      <circle cx="3.5" cy="4" r="1.6" />
+      <circle cx="3.5" cy="12" r="1.6" />
+      <circle cx="12.5" cy="8" r="1.6" />
+      <path d="M5.1 4.3l5.8 3.2M5.1 11.7l5.8-3.2" />
+    </Svg>
+  ),
   database: () => (
     <Svg>
       <ellipse cx="8" cy="3.8" rx="5" ry="1.8" />

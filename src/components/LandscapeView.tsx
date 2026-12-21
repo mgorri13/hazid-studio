@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { itemLabel, scenarioRef, scenarios, type Scenario } from "../groups";
 import { riskClass, rowRefs } from "../risk";
 import type { Level, Row, Study } from "../types";
 import { RiskBadge } from "./fields";
@@ -14,10 +15,11 @@ export function LandscapeView({ study, onOpenRow }: Props) {
   const refs = useMemo(() => rowRefs(study), [study]);
   const m = study.matrix;
 
-  const rating = (r: Row) =>
-    mode === "current" ? riskClass(m, r.likelihood, r.severity) : riskClass(m, r.residualLikelihood, r.residualSeverity);
+  const all = useMemo(() => scenarios(study), [study]);
+  const items = useMemo(() => new Map(study.items.map((i) => [i.id, i])), [study.items]);
+  const rating = (sc: Scenario) => (mode === "current" ? sc.initial : sc.residual);
 
-  const selected = study.rows.find((r) => r.id === selectedId);
+  const selected = all.find((sc) => sc.id === selectedId);
 
   return (
     <div className={`landscape ${selected ? "with-panel" : ""}`}>
@@ -36,16 +38,19 @@ export function LandscapeView({ study, onOpenRow }: Props) {
               </span>
             </div>
             <div className="segmented">
-              <button className={mode === "current" ? "active" : ""} onClick={() => setMode("current")}>Current</button>
+              <button className={mode === "current" ? "active" : ""} onClick={() => setMode("current")}>Initial</button>
               <button className={mode === "residual" ? "active" : ""} onClick={() => setMode("residual")}>Residual</button>
             </div>
           </div>
         </div>
-        <p className="muted">Every hazardous scenario in the study, by node. Click one to see its summary.</p>
+        <p className="muted">
+          Every cause–consequence scenario in the study, by node. Residual shows the lowest risk its safeguards reach. Click one to
+          see its summary.
+        </p>
 
         {study.nodes.length === 0 && <p className="empty-note">No nodes yet.</p>}
         {study.nodes.map((node, ni) => {
-          const rows = study.rows.filter((r) => r.nodeId === node.id);
+          const rows = all.filter((sc) => sc.nodeId === node.id);
           return (
             <section key={node.id} className="ls-node">
               <div className="ls-node-head">
@@ -70,6 +75,8 @@ export function LandscapeView({ study, onOpenRow }: Props) {
                 <div className="ls-tiles">
                   {rows.map((r) => {
                     const cls = rating(r);
+                    const hazard = items.get(r.first.hazardId);
+                    const consequence = items.get(r.first.consequenceId);
                     return (
                       <button
                         key={r.id}
@@ -78,11 +85,11 @@ export function LandscapeView({ study, onOpenRow }: Props) {
                         onClick={() => setSelectedId(r.id === selectedId ? null : r.id)}
                       >
                         <span className="ls-tile-top">
-                          <span className="ls-ref">{refs.get(r.id)}</span>
+                          <span className="ls-ref">{scenarioRef(refs, r)}</span>
                           {cls && <span className="ls-class">{cls.label}</span>}
                         </span>
-                        <span className="ls-scenario">{r.scenario || "No hazardous scenario"}</span>
-                        {r.hazard && <span className="ls-hazard">{r.hazard}</span>}
+                        <span className="ls-scenario">{hazard ? `${hazard.code} ${hazard.text}` : r.first.scenario || "No hazard"}</span>
+                        {consequence && <span className="ls-hazard">{consequence.code} {consequence.text}</span>}
                       </button>
                     );
                   })}
@@ -94,20 +101,29 @@ export function LandscapeView({ study, onOpenRow }: Props) {
       </div>
 
       {selected && (
-        <RowSummary
+        <ScenarioSummary
           study={study}
-          row={selected}
-          reference={refs.get(selected.id) ?? ""}
+          sc={selected}
+          items={items}
+          reference={scenarioRef(refs, selected)}
           onClose={() => setSelectedId(null)}
-          onOpen={() => onOpenRow(selected)}
+          onOpen={() => onOpenRow(selected.first)}
         />
       )}
     </div>
   );
 }
 
-function RowSummary(props: { study: Study; row: Row; reference: string; onClose: () => void; onOpen: () => void }) {
-  const { study, row } = props;
+function ScenarioSummary(props: {
+  study: Study;
+  sc: Scenario;
+  items: Map<string, import("../types").Item>;
+  reference: string;
+  onClose: () => void;
+  onOpen: () => void;
+}) {
+  const { study, sc, items } = props;
+  const row = sc.first;
   const m = study.matrix;
   const node = study.nodes.find((n) => n.id === row.nodeId);
   const level = (levels: Level[], v: number | null) => (v != null ? levels[v - 1] : undefined);
@@ -124,6 +140,7 @@ function RowSummary(props: { study: Study; row: Row; reference: string; onClose:
         <div className="sum-text">{value}</div>
       </div>
     ) : null;
+  const recs = sc.rows.filter((r: Row) => r.recommendations.trim());
 
   return (
     <aside className="summary-panel">
@@ -140,32 +157,47 @@ function RowSummary(props: { study: Study; row: Row; reference: string; onClose:
 
       <div className="sum-risk">
         <div>
-          <div className="sum-label">Current risk</div>
-          <RiskBadge cls={riskClass(m, row.likelihood, row.severity)} />
+          <div className="sum-label">Initial risk</div>
+          <RiskBadge cls={sc.initial} />
           <div className="muted sum-ls">{ls(row.likelihood, row.severity)}</div>
         </div>
         <span className="sum-arrow">→</span>
         <div>
-          <div className="sum-label">Residual risk</div>
-          <RiskBadge cls={riskClass(m, row.residualLikelihood, row.residualSeverity)} />
-          <div className="muted sum-ls">{ls(row.residualLikelihood, row.residualSeverity)}</div>
+          <div className="sum-label">Lowest residual</div>
+          <RiskBadge cls={sc.residual} />
         </div>
       </div>
 
-      {text("Hazard", row.hazard)}
-      {text("Cause", row.cause)}
-      {text("Consequence", row.consequence)}
-      {text("Existing safeguards", row.safeguards.filter((x) => x.trim()).map((x) => `• ${x}`).join("\n"))}
-      {text("Recommendations", row.recommendations)}
-      {row.recommendations.trim() && (
+      {text("Hazard", itemLabel(items, row.hazardId))}
+      {text("Cause", itemLabel(items, row.causeId))}
+      {text("Consequence", itemLabel(items, row.consequenceId))}
+      {sc.rows.some((r) => r.safeguardId) && (
         <div className="sum-field">
-          <div className="sum-label">Action</div>
-          <div className="sum-text">
-            {row.owner || "No owner"} · {row.status}
-          </div>
+          <div className="sum-label">Safeguards and residual risk</div>
+          {sc.rows
+            .filter((r) => r.safeguardId)
+            .map((r) => (
+              <div key={r.id} className="sum-sg">
+                <span className="sum-text">{itemLabel(items, r.safeguardId)}</span>
+                <RiskBadge cls={riskClass(m, r.residualLikelihood, r.residualSeverity)} />
+              </div>
+            ))}
         </div>
       )}
-      {text("Comments", row.comments)}
+      {recs.length > 0 && (
+        <div className="sum-field">
+          <div className="sum-label">Recommendations</div>
+          {recs.map((r) => (
+            <div key={r.id} className="sum-text sum-rec">
+              <b>{r.actionId}</b> {r.recommendations}
+              <div className="muted">
+                {r.owner || "No owner"} · {r.status}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      {text("Comments", sc.rows.map((r) => r.comments.trim()).filter(Boolean).join("\n"))}
 
       <button className="btn sum-open" onClick={props.onOpen}>
         Open in worksheet

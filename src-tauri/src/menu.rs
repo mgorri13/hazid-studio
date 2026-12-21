@@ -29,6 +29,7 @@ pub fn defaults() -> Accelerators {
         ("view-history", "CmdOrCtrl+6"),
         ("db-open", "CmdOrCtrl+7"),
         ("mx-default", "CmdOrCtrl+8"),
+        ("view-registers", "CmdOrCtrl+9"),
         ("toggle-sidebar", "CmdOrCtrl+B"),
         ("toggle-theme", "CmdOrCtrl+Shift+D"),
         ("shortcuts", "CmdOrCtrl+K"),
@@ -86,10 +87,10 @@ pub fn build(app: &AppHandle, keys: &Accelerators) -> tauri::Result<Menu<Wry>> {
         .build()?;
 
     let worksheet = SubmenuBuilder::new(app, "Worksheet")
-        .item(&it("ws-add-row", "Add Row Below")?)
-        .item(&it("ws-continue", "Continue Hazard in New Row")?)
-        .item(&it("ws-fill-down", "Fill Down From Row Above")?)
-        .item(&it("ws-delete-row", "Delete Row")?)
+        .item(&it("ws-add-row", "New Hazard")?)
+        .item(&it("ws-continue", "Another Safeguard for This Consequence")?)
+        .item(&it("ws-fill-down", "Same as the Line Above")?)
+        .item(&it("ws-delete-row", "Delete Line")?)
         .separator()
         .item(&it("next-node", "Next Node")?)
         .item(&it("prev-node", "Previous Node")?)
@@ -103,6 +104,7 @@ pub fn build(app: &AppHandle, keys: &Accelerators) -> tauri::Result<Menu<Wry>> {
         .item(&it("view-map", "Risk Map")?)
         .item(&it("view-pids", "P&IDs")?)
         .item(&it("view-history", "History and Versions")?)
+        .item(&it("view-registers", "Traceability")?)
         .separator()
         .item(&it("toggle-sidebar", "Toggle Sidebar")?)
         .item(&it("toggle-theme", "Toggle Dark Mode")?)

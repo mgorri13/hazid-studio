@@ -46,6 +46,7 @@ export function LevelSelect(props: {
         data-cellid={props.cell?.cellId}
         data-r={props.cell?.r}
         data-c={props.cell?.c}
+        data-span={props.cell?.span ?? 1}
         value={props.value ?? ""}
         onChange={(e) => props.onChange(e.target.value === "" ? null : Number(e.target.value))}
       >
