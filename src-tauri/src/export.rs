@@ -20,7 +20,7 @@ fn build(study: &Study) -> Result<Workbook, XlsxError> {
     wb.push_worksheet(study_sheet(study)?);
     wb.push_worksheet(worksheet_sheet(study)?);
     wb.push_worksheet(actions_sheet(study)?);
-    for (kind, title) in [("safeguard", "Safeguards"), ("consequence", "Consequences"), ("cause", "Causes"), ("hazard", "Hazards")] {
+    for (kind, title) in [("safeguard", "Safeguards"), ("consequence", "Consequences"), ("cause", "Causes"), ("scenario", "Scenarios")] {
         wb.push_worksheet(register_sheet(study, kind, title)?);
     }
     wb.push_worksheet(matrix_sheet(study)?);
@@ -150,14 +150,14 @@ fn study_sheet(study: &Study) -> Result<Worksheet, XlsxError> {
     Ok(ws)
 }
 
-/// Start of each group of consecutive lines that share a hazard (level 0), a cause (1) or a
+/// Start of each group of consecutive lines that share a hazardous scenario and mode (level 0), a cause (1) or a
 /// consequence (2), as the worksheet shows them: `starts[level][i]` is true when line `i` opens a
 /// new group. Same rule as the app (`src/groups.ts`).
 fn group_starts(rows: &[&Row]) -> [Vec<bool>; 3] {
     let mut starts = [vec![true; rows.len()], vec![true; rows.len()], vec![true; rows.len()]];
     for i in 1..rows.len() {
         let (a, b) = (rows[i - 1], rows[i]);
-        let h = !b.hazard_id.is_empty() && a.hazard_id == b.hazard_id && a.scenario == b.scenario && a.mode == b.mode;
+        let h = !b.scenario.trim().is_empty() && a.scenario == b.scenario && a.mode == b.mode;
         let c = h && !b.cause_id.is_empty() && a.cause_id == b.cause_id;
         let q = c && !b.consequence_id.is_empty() && a.consequence_id == b.consequence_id;
         starts[0][i] = !h;
@@ -181,8 +181,6 @@ fn worksheet_sheet(study: &Study) -> Result<Worksheet, XlsxError> {
         ("Ref", 6.0),
         ("Hazardous scenario", 18.0),
         ("Mode", 13.0),
-        ("Hazard ID", 8.0),
-        ("Hazard", 24.0),
         ("Cause ID", 8.0),
         ("Cause", 26.0),
         ("Consequence ID", 9.0),
@@ -201,11 +199,11 @@ fn worksheet_sheet(study: &Study) -> Result<Worksheet, XlsxError> {
         ("Status", 11.0),
         ("Comments", 24.0),
     ];
-    // Columns merged over each group level: hazard, cause, consequence (with its initial risk).
+    // Columns merged over each group level: scenario and mode, cause, consequence (with its initial risk).
     let level_of = |c: usize| match c {
-        1..=4 => Some(0),
-        5 | 6 => Some(1),
-        7..=11 => Some(2),
+        1 | 2 => Some(0),
+        3 | 4 => Some(1),
+        5..=9 => Some(2),
         _ => None,
     };
     headers(&mut ws, 0, &cols, &f)?;
@@ -234,8 +232,6 @@ fn worksheet_sheet(study: &Study) -> Result<Worksheet, XlsxError> {
                 (refs.get(ri).cloned().unwrap_or_default(), f.center.clone()),
                 (row.scenario.clone(), f.cell.clone()),
                 (row.mode.clone(), f.cell.clone()),
-                (study.item_code(&row.hazard_id).into(), f.center.clone()),
-                (study.item_text(&row.hazard_id).into(), f.cell.clone()),
                 (study.item_code(&row.cause_id).into(), f.center.clone()),
                 (study.item_text(&row.cause_id).into(), f.cell.clone()),
                 (study.item_code(&row.consequence_id).into(), f.center.clone()),
@@ -282,14 +278,15 @@ fn worksheet_sheet(study: &Study) -> Result<Worksheet, XlsxError> {
     Ok(ws)
 }
 
-/// One sheet per kind of item: where each coded hazard, cause, consequence or safeguard is used.
+/// One sheet per kind: where each coded cause, consequence or safeguard (or each hazardous
+/// scenario) is used.
 fn register_sheet(study: &Study, kind: &str, title: &str) -> Result<Worksheet, XlsxError> {
     let f = Formats::new();
     let m = &study.matrix;
     let mut ws = Worksheet::new();
     ws.set_name(title)?;
     let refs: HashMap<usize, String> = row_refs(study).into_iter().collect();
-    let kinds: Vec<(&str, &str)> = [("hazard", "Hazards"), ("cause", "Causes"), ("consequence", "Consequences"), ("safeguard", "Safeguards")]
+    let kinds: Vec<(&str, &str)> = [("scenario", "Scenarios"), ("cause", "Causes"), ("consequence", "Consequences"), ("safeguard", "Safeguards")]
         .into_iter()
         .filter(|(k, _)| *k != kind)
         .collect();
@@ -300,7 +297,7 @@ fn register_sheet(study: &Study, kind: &str, title: &str) -> Result<Worksheet, X
 
     let id_of = |row: &Row, k: &str| -> String {
         match k {
-            "hazard" => row.hazard_id.clone(),
+            "scenario" => row.scenario.trim().to_string(),
             "cause" => row.cause_id.clone(),
             "consequence" => row.consequence_id.clone(),
             _ => row.safeguard_id.clone(),
@@ -308,8 +305,17 @@ fn register_sheet(study: &Study, kind: &str, title: &str) -> Result<Worksheet, X
     };
     let rank = |c: Option<&RiskClass>| c.and_then(|c| m.classes.iter().position(|x| x.code == c.code));
     let mut r = 0u32;
-    for item in study.items.iter().filter(|i| i.kind == kind) {
-        let used: Vec<(usize, &Row)> = study.rows.iter().enumerate().filter(|(_, row)| id_of(row, kind) == item.id).collect();
+    // Hazardous scenarios have no code: they are listed by name.
+    let entries: Vec<(String, String, String)> = if kind == "scenario" {
+        let mut names: Vec<String> = study.rows.iter().map(|r| r.scenario.trim().to_string()).filter(|n| !n.is_empty()).collect();
+        names.sort();
+        names.dedup();
+        names.into_iter().map(|n| (n.clone(), String::new(), n)).collect()
+    } else {
+        study.items.iter().filter(|i| i.kind == kind).map(|i| (i.id.clone(), i.code.clone(), i.text.clone())).collect()
+    };
+    for (id, code, text) in &entries {
+        let used: Vec<(usize, &Row)> = study.rows.iter().enumerate().filter(|(_, row)| &id_of(row, kind) == id).collect();
         if used.is_empty() {
             continue;
         }
@@ -330,9 +336,9 @@ fn register_sheet(study: &Study, kind: &str, title: &str) -> Result<Worksheet, X
         let mut reference: Vec<&str> = used.iter().filter_map(|(i, _)| refs.get(i).map(String::as_str)).collect();
         reference.dedup();
         let mut c = 0u16;
-        ws.write_string_with_format(r, c, &item.code, &f.center)?;
+        ws.write_string_with_format(r, c, code, &f.center)?;
         c += 1;
-        ws.write_string_with_format(r, c, &item.text, &f.cell)?;
+        ws.write_string_with_format(r, c, text, &f.cell)?;
         c += 1;
         ws.write_number_with_format(r, c, used.len() as f64, &f.center)?;
         for (k, _) in &kinds {
@@ -359,7 +365,7 @@ fn actions_sheet(study: &Study) -> Result<Worksheet, XlsxError> {
         ("Action", 8.0),
         ("Ref", 6.0),
         ("Node", 20.0),
-        ("Hazard", 30.0),
+        ("Hazardous scenario", 30.0),
         ("Recommendation", 50.0),
         ("Owner", 16.0),
         ("Status", 12.0),
@@ -381,7 +387,7 @@ fn actions_sheet(study: &Study) -> Result<Worksheet, XlsxError> {
         ws.write_string_with_format(r, 0, &row.action_id, &f.center)?;
         ws.write_string_with_format(r, 1, &reference, &f.center)?;
         ws.write_string_with_format(r, 2, node, &f.cell)?;
-        ws.write_string_with_format(r, 3, study.item_text(&row.hazard_id), &f.cell)?;
+        ws.write_string_with_format(r, 3, &row.scenario, &f.cell)?;
         ws.write_string_with_format(r, 4, &row.recommendations, &f.cell)?;
         ws.write_string_with_format(r, 5, &row.owner, &f.cell)?;
         ws.write_string_with_format(r, 6, &row.status, &f.cell)?;

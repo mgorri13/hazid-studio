@@ -37,12 +37,12 @@ pub struct Study {
     pub next_codes: Codes,
 }
 
-/// A hazard, cause, consequence or safeguard with a code that stays the same wherever it is used.
+/// A cause, consequence or safeguard with a code that stays the same wherever it is used.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Item {
     pub id: String,
-    /// "hazard", "cause", "consequence" or "safeguard".
+    /// "cause", "consequence" or "safeguard" ("hazard" only in v5 files, see `upgrade::drop_hazards`).
     pub kind: String,
     /// e.g. `SG-004`.
     pub code: String,
@@ -234,10 +234,12 @@ pub struct Row {
     /// Operating mode; empty when the line applies to every mode.
     #[serde(default)]
     pub mode: String,
-    /// Items this line refers to ("" when not filled in). Lines that share the hazard, cause and
-    /// consequence of the line above are shown as one group in the worksheet.
-    #[serde(default)]
+    /// Only while upgrading files of v5 (when lines also referred to a coded hazard); never sent
+    /// to the app nor saved. See `upgrade::drop_hazards`.
+    #[serde(skip)]
     pub hazard_id: String,
+    /// Items this line refers to ("" when not filled in). Lines that share the scenario, mode, cause
+    /// and consequence of the line above are shown as one group in the worksheet.
     #[serde(default)]
     pub cause_id: String,
     #[serde(default)]

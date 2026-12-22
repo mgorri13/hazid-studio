@@ -18,7 +18,8 @@ use crate::model::{
 ///     (`attachments.kind`), markups, change log and named versions.
 /// v5: coded `items` (hazards, causes, consequences, safeguards); rows refer to them and hold
 ///     one safeguard each.
-pub const SCHEMA_VERSION: i64 = 5;
+/// v6: no hazard column (the hazardous scenario is the top group); `rows.hazard_id` removed.
+pub const SCHEMA_VERSION: i64 = 6;
 
 const SCHEMA: &str = "
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -44,7 +45,7 @@ CREATE TABLE items (
 CREATE TABLE rows (
     id TEXT PRIMARY KEY, position INTEGER NOT NULL,
     node_id TEXT NOT NULL, scenario TEXT NOT NULL, mode TEXT NOT NULL,
-    hazard_id TEXT NOT NULL, cause_id TEXT NOT NULL, consequence_id TEXT NOT NULL, safeguard_id TEXT NOT NULL,
+    cause_id TEXT NOT NULL, consequence_id TEXT NOT NULL, safeguard_id TEXT NOT NULL,
     likelihood INTEGER, severity INTEGER,
     residual_likelihood INTEGER, residual_severity INTEGER,
     recommendations TEXT NOT NULL, owner TEXT NOT NULL, status TEXT NOT NULL, comments TEXT NOT NULL,
@@ -162,7 +163,7 @@ fn write_db_inner(path: &Path, study: &Study, blobs: &Path) -> Result<(), Box<dy
         }
 
         let mut rows = tx.prepare(
-            "INSERT INTO rows VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+            "INSERT INTO rows VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
         )?;
         for (i, r) in study.rows.iter().enumerate() {
             rows.execute(params![
@@ -171,7 +172,6 @@ fn write_db_inner(path: &Path, study: &Study, blobs: &Path) -> Result<(), Box<dy
                 r.node_id,
                 r.scenario,
                 r.mode,
-                r.hazard_id,
                 r.cause_id,
                 r.consequence_id,
                 r.safeguard_id,
@@ -251,7 +251,7 @@ fn read_db(path: &Path, blobs: &Path) -> Result<Study, LoadError> {
 
     let v5 = version >= 5;
     let (rows, items, next_codes) = if v5 {
-        (read_rows(&conn)?, read_items(&conn)?, from_json(&meta("next_codes")?)?)
+        (read_rows(&conn, version >= 6)?, read_items(&conn)?, from_json(&meta("next_codes")?)?)
     } else {
         let legacy = read_legacy_rows(&conn, scenario_col, v4)?;
         crate::upgrade::upgrade_rows(legacy, &nodes)
@@ -265,7 +265,7 @@ fn read_db(path: &Path, blobs: &Path) -> Result<Study, LoadError> {
             meta("next_action")?.parse().unwrap_or(1),
             from_json(&meta("changelog")?)?,
             read_markups(&conn)?,
-            read_versions(&conn, v5)?,
+            read_versions(&conn, version >= 6)?,
         )
     } else {
         (default_modes(), 1, Vec::new(), Vec::new(), Vec::new())
@@ -288,6 +288,9 @@ fn read_db(path: &Path, blobs: &Path) -> Result<Study, LoadError> {
     };
     if !v4 {
         assign_action_ids(&mut study);
+    }
+    if version < 6 {
+        crate::upgrade::drop_hazards(&mut study.rows, &mut study.items, &mut study.categories);
     }
     Ok(study)
 }
@@ -324,7 +327,7 @@ fn read_markups(conn: &Connection) -> Result<Vec<Markup>, LoadError> {
         .collect::<Result<_, _>>()?)
 }
 
-fn read_versions(conn: &Connection, v5: bool) -> Result<Vec<Version>, LoadError> {
+fn read_versions(conn: &Connection, current: bool) -> Result<Vec<Version>, LoadError> {
     let raw: Vec<(String, String, String, String, String, String)> = conn
         .prepare("SELECT id, name, note, created, author, snapshot FROM versions ORDER BY position")?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?
@@ -332,8 +335,8 @@ fn read_versions(conn: &Connection, v5: bool) -> Result<Vec<Version>, LoadError>
     raw.into_iter()
         .map(|(id, name, note, created, author, snapshot)| {
             let mut snapshot: serde_json::Value = from_json(&snapshot)?;
-            // Versions saved before v5 hold the old worksheet layout.
-            if !v5 {
+            // Versions saved before v6 hold an older worksheet layout.
+            if !current {
                 crate::upgrade::upgrade_json(&mut snapshot).map_err(LoadError::Format)?;
             }
             Ok(Version { id, name, note, created, author, snapshot })
@@ -423,13 +426,15 @@ fn read_items(conn: &Connection) -> Result<Vec<Item>, LoadError> {
         .collect::<Result<_, _>>()?)
 }
 
-fn read_rows(conn: &Connection) -> Result<Vec<Row>, LoadError> {
+/// Rows of v5 and later. v5 lines also referred to a coded hazard (removed by `drop_hazards`).
+fn read_rows(conn: &Connection, v6: bool) -> Result<Vec<Row>, LoadError> {
+    let hazard = if v6 { "''" } else { "hazard_id" };
     Ok(conn
-        .prepare(
-            "SELECT id, node_id, scenario, mode, hazard_id, cause_id, consequence_id, safeguard_id, likelihood, severity,
+        .prepare(&format!(
+            "SELECT id, node_id, scenario, mode, {hazard}, cause_id, consequence_id, safeguard_id, likelihood, severity,
                     residual_likelihood, residual_severity, recommendations, owner, status, comments, action_id
-             FROM rows ORDER BY position",
-        )?
+             FROM rows ORDER BY position"
+        ))?
         .query_map([], |r| {
             Ok(Row {
                 id: r.get(0)?,

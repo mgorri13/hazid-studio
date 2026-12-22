@@ -265,8 +265,8 @@ mod tests {
         assert_eq!(study.rows[0].scenario, "Decay heat");
         assert_eq!(study.modes, model::default_modes());
         // Texts became coded items.
-        assert!(study.items.iter().any(|i| i.code == "H-001"));
-        assert!(study.rows.iter().all(|r| r.hazard_id.is_empty() || study.item(&r.hazard_id).is_some()));
+        assert!(study.items.iter().any(|i| i.code == "SG-001"));
+        assert!(study.items.iter().all(|i| i.kind != "hazard"), "hazards are not items any more");
     }
 
     #[test]
@@ -275,7 +275,8 @@ mod tests {
         // The fixture's first row had two safeguards in one text: now two lines with one coded safeguard each.
         let sg = |i: usize| study.item_text(&study.rows[i].safeguard_id).to_string();
         assert_eq!((sg(0).as_str(), sg(1).as_str()), ("Redundant cooling trains", "Level and temperature alarms"));
-        assert_eq!(study.rows[0].hazard_id, study.rows[1].hazard_id);
+        assert_eq!(study.rows[0].scenario, study.rows[1].scenario);
+        assert_eq!(study.rows[0].cause_id, study.rows[1].cause_id);
         assert_eq!(study.item_code(&study.rows[1].safeguard_id), "SG-002");
         study.nodes[0].modes = vec!["Maintenance".into()];
         study.rows[0].mode = "Maintenance".into();
@@ -327,8 +328,10 @@ mod tests {
         // Version snapshots of old files are upgraded too.
         let mut snap = study.versions[0].snapshot.clone();
         assert!(upgrade::upgrade_json(&mut snap).unwrap());
-        assert_eq!(snap["items"][0]["code"], "H-001");
-        assert_eq!(snap["rows"][0]["safeguardId"], snap["items"][1]["id"]);
+        // The old row had a hazard but no scenario: the hazard became the scenario.
+        assert_eq!(snap["rows"][0]["scenario"], "Fire");
+        assert_eq!(snap["items"][0]["code"], "SG-001");
+        assert_eq!(snap["rows"][0]["safeguardId"], snap["items"][0]["id"]);
         assert!(!upgrade::upgrade_json(&mut snap).unwrap(), "upgrading twice changes nothing");
     }
 
