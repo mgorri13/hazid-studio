@@ -41,12 +41,26 @@ export function GridText(props: Props) {
   const [typed, setTyped] = useState(false);
   const [highlight, setHighlight] = useState(-1);
 
+  // The cell grows with its text, which wraps at the column's width (also when the column is resized).
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
     el.style.height = "0";
     el.style.height = `${el.scrollHeight}px`;
   }, [props.value]);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    let width = el.clientWidth;
+    const ro = new ResizeObserver(() => {
+      if (el.clientWidth === width) return;
+      width = el.clientWidth;
+      el.style.height = "0";
+      el.style.height = `${el.scrollHeight}px`;
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   const list: Suggestion[] = useMemo(
     () => (focused && typed && props.entries && !props.value.includes("\n") ? suggest(props.entries, props.value, props.rowId, props.itemId) : []),

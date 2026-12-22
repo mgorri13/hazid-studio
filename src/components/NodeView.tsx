@@ -17,9 +17,11 @@ interface Props {
   onOpenMarkup: (m: Markup) => void;
   /** Opens the P&ID viewer, to box this node on a drawing. */
   onOpenPids: () => void;
+  /** A hazardous scenario typed in the worksheet that is new: added to the shared risk database. */
+  onNewScenario: (name: string) => void;
 }
 
-export function NodeView({ study, node, update, highlightId, notify, onOpenItem, onOpenMarkup, onOpenPids }: Props) {
+export function NodeView({ study, node, update, highlightId, notify, onOpenItem, onOpenMarkup, onOpenPids, onNewScenario }: Props) {
   const [showChecklist, setShowChecklist] = useState(() => !highlightId && load("panel.checklist", true));
   // "" shows every row; a mode shows that mode's rows (and new rows get it).
   const [mode, setMode] = useState("");
@@ -160,6 +162,7 @@ export function NodeView({ study, node, update, highlightId, notify, onOpenItem,
         highlightId={highlightId}
         notify={notify}
         onOpenItem={onOpenItem}
+        onNewScenario={onNewScenario}
       />
     </div>
   );

@@ -75,7 +75,6 @@ export function LandscapeView({ study, onOpenRow }: Props) {
                 <div className="ls-tiles">
                   {rows.map((r) => {
                     const cls = rating(r);
-                    const hazard = items.get(r.first.hazardId);
                     const consequence = items.get(r.first.consequenceId);
                     return (
                       <button
@@ -88,7 +87,7 @@ export function LandscapeView({ study, onOpenRow }: Props) {
                           <span className="ls-ref">{scenarioRef(refs, r)}</span>
                           {cls && <span className="ls-class">{cls.label}</span>}
                         </span>
-                        <span className="ls-scenario">{hazard ? `${hazard.code} ${hazard.text}` : r.first.scenario || "No hazard"}</span>
+                        <span className="ls-scenario">{r.first.scenario || "No hazardous scenario"}</span>
                         {consequence && <span className="ls-hazard">{consequence.code} {consequence.text}</span>}
                       </button>
                     );
@@ -168,7 +167,6 @@ function ScenarioSummary(props: {
         </div>
       </div>
 
-      {text("Hazard", itemLabel(items, row.hazardId))}
       {text("Cause", itemLabel(items, row.causeId))}
       {text("Consequence", itemLabel(items, row.consequenceId))}
       {sc.rows.some((r) => r.safeguardId) && (

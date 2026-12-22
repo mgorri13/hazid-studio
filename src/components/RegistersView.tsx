@@ -1,9 +1,9 @@
-// Traceability: every coded hazard, cause, consequence and safeguard, where it is used and how
-// they relate (e.g. how many different consequences one safeguard protects against).
+// Traceability: every coded cause, consequence and safeguard (and every hazardous scenario), where
+// it is used and how they relate (e.g. how many different consequences one safeguard protects against).
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { classRank, usage } from "../groups";
 import { riskClass, rowRefs } from "../risk";
-import { ITEM_FIELD, ITEM_KINDS, ITEM_LABEL, type Item, type ItemKind, type RiskClass, type Row, type Study } from "../types";
+import { ITEM_FIELD, ITEM_LABEL, type Item, type ItemKind, type RiskClass, type Row, type Study } from "../types";
 import { RiskBadge } from "./fields";
 
 interface Props {
@@ -15,21 +15,28 @@ interface Props {
   notify: (text: string) => void;
 }
 
-const PLURAL: Record<ItemKind, string> = { hazard: "Hazards", cause: "Causes", consequence: "Consequences", safeguard: "Safeguards" };
+/** Coded items, plus hazardous scenarios (listed by name; they have no code). */
+type Kind = ItemKind | "scenario";
+const KINDS: Kind[] = ["safeguard", "consequence", "cause", "scenario"];
+const PLURAL: Record<Kind, string> = { scenario: "Hazardous scenarios", cause: "Causes", consequence: "Consequences", safeguard: "Safeguards" };
+const LABEL: Record<Kind, string> = { ...ITEM_LABEL, scenario: "Hazardous scenario" };
 
 /** Columns counting the related items of the other kinds, in a sensible order per register. */
-const RELATED: Record<ItemKind, ItemKind[]> = {
-  safeguard: ["consequence", "cause", "hazard"],
-  consequence: ["cause", "safeguard", "hazard"],
-  cause: ["consequence", "hazard", "safeguard"],
-  hazard: ["cause", "consequence", "safeguard"],
+const RELATED: Record<Kind, Kind[]> = {
+  safeguard: ["consequence", "cause", "scenario"],
+  consequence: ["cause", "safeguard", "scenario"],
+  cause: ["consequence", "scenario", "safeguard"],
+  scenario: ["cause", "consequence", "safeguard"],
 };
+
+/** What a line refers to for each kind: an item id, or the scenario's name. */
+const valueOf = (r: Row, k: Kind) => (k === "scenario" ? r.scenario.trim() : r[ITEM_FIELD[k]]);
 
 type Sort = "code" | "lines" | "risk";
 
 export function RegistersView({ study, update, itemId, onOpenRow, notify }: Props) {
-  const initialKind = study.items.find((i) => i.id === itemId)?.kind ?? "safeguard";
-  const [kind, setKind] = useState<ItemKind>(initialKind);
+  const initialKind: Kind = study.items.find((i) => i.id === itemId)?.kind ?? "safeguard";
+  const [kind, setKind] = useState<Kind>(initialKind);
   const [open, setOpen] = useState<string | null>(itemId ?? null);
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<Sort>("lines");
@@ -56,14 +63,20 @@ export function RegistersView({ study, update, itemId, onOpenRow, notify }: Prop
   };
 
   const q = query.trim().toLowerCase();
-  const list = study.items
-    .filter((i) => i.kind === kind)
+  // Scenarios have no code or id: one entry per name, with the name as id.
+  const scenarioNames = [...new Set(study.rows.map((r) => r.scenario.trim()).filter(Boolean))];
+  const entries: Item[] =
+    kind === "scenario"
+      ? scenarioNames.map((n) => ({ id: n, kind: "cause" as ItemKind, code: "", text: n }))
+      : study.items.filter((i) => i.kind === kind);
+  const count = (k: Kind) => (k === "scenario" ? scenarioNames.length : study.items.filter((i) => i.kind === k).length);
+  const list = entries
     .filter((i) => !q || `${i.code} ${i.text}`.toLowerCase().includes(q))
     .map((item) => {
-      const rows = uses.get(item.id) ?? [];
+      const rows = kind === "scenario" ? study.rows.filter((r) => r.scenario.trim() === item.id) : (uses.get(item.id) ?? []);
       const related = Object.fromEntries(
-        RELATED[kind].map((k) => [k, new Set(rows.map((r) => r[ITEM_FIELD[k]]).filter(Boolean)).size]),
-      ) as Record<ItemKind, number>;
+        RELATED[kind].map((k) => [k, new Set(rows.map((r) => valueOf(r, k)).filter(Boolean)).size]),
+      ) as Record<Kind, number>;
       const nodes = [...new Set(rows.map((r) => r.nodeId))].sort((a, b) => (nodeIndex.get(a) ?? 0) - (nodeIndex.get(b) ?? 0));
       const initial = worst(rows, (r) => riskClass(m, r.likelihood, r.severity));
       return { item, rows, related, nodes, initial };
@@ -73,7 +86,7 @@ export function RegistersView({ study, update, itemId, onOpenRow, notify }: Prop
         ? b.related[RELATED[kind][0]] - a.related[RELATED[kind][0]] || b.rows.length - a.rows.length
         : sort === "risk"
           ? classRank(study, b.initial) - classRank(study, a.initial)
-          : a.item.code.localeCompare(b.item.code),
+          : (a.item.code || a.item.text).localeCompare(b.item.code || b.item.text),
     );
 
   const setText = (id: string, text: string) =>
@@ -87,8 +100,9 @@ export function RegistersView({ study, update, itemId, onOpenRow, notify }: Prop
     notify(`${from.code} merged into ${into.code}`);
   };
 
-  const label = (id: string) => {
-    const it = items.get(id);
+  const label = (r: Row, k: Kind) => {
+    if (k === "scenario") return r.scenario ? <span className="trace-item">{r.scenario}</span> : <span className="muted">—</span>;
+    const it = items.get(r[ITEM_FIELD[k]]);
     return it ? (
       <span className="trace-item">
         <span className="code-chip static">{it.code}</span> {it.text}
@@ -118,24 +132,24 @@ export function RegistersView({ study, update, itemId, onOpenRow, notify }: Prop
         how many consequences it protects against. Click a row for its lines; texts edited here change everywhere.
       </p>
       <div className="mode-tabs" role="tablist">
-        {(["safeguard", "consequence", "cause", "hazard"] as ItemKind[]).map((k) => (
+        {KINDS.map((k) => (
           <button key={k} role="tab" aria-selected={kind === k} className={kind === k ? "active" : ""} onClick={() => setKind(k)}>
-            {PLURAL[k]} <span className="count">{study.items.filter((i) => i.kind === k).length}</span>
+            {PLURAL[k]} <span className="count">{count(k)}</span>
           </button>
         ))}
       </div>
 
       {list.length === 0 && (
         <p className="empty-note">
-          {q ? "Nothing matches." : `No ${PLURAL[kind].toLowerCase()} yet. They get a code when written in a worksheet.`}
+          {q ? "Nothing matches." : `No ${PLURAL[kind].toLowerCase()} in the worksheets yet.`}
         </p>
       )}
       {list.length > 0 && (
         <table className="simple-table trace-table">
           <thead>
             <tr>
-              <th className="t-code">Code</th>
-              <th>{ITEM_LABEL[kind]}</th>
+              <th className="t-code">{kind === "scenario" ? "" : "Code"}</th>
+              <th>{LABEL[kind]}</th>
               <th className="num">Lines</th>
               {RELATED[kind].map((k) => (
                 <th key={k} className="num">{PLURAL[k]}</th>
@@ -154,12 +168,14 @@ export function RegistersView({ study, update, itemId, onOpenRow, notify }: Prop
                     className={`clickable ${expanded ? "expanded" : ""}`}
                     onClick={() => setOpen(expanded ? null : item.id)}
                   >
-                    <td className="t-code">
-                      <span className="code-chip static">{item.code}</span>
-                    </td>
-                    <td onClick={(e) => e.stopPropagation()}>
-                      <input className="trace-text" value={item.text} onChange={(e) => setText(item.id, e.target.value)} />
-                    </td>
+                    <td className="t-code">{item.code && <span className="code-chip static">{item.code}</span>}</td>
+                    {kind === "scenario" ? (
+                      <td className="trace-name">{item.text}</td>
+                    ) : (
+                      <td onClick={(e) => e.stopPropagation()}>
+                        <input className="trace-text" value={item.text} onChange={(e) => setText(item.id, e.target.value)} />
+                      </td>
+                    )}
                     <td className="num">{rows.length}</td>
                     {RELATED[kind].map((k) => (
                       <td key={k} className={`num ${k === firstRelated && related[k] > 1 ? "strong" : ""}`}>
@@ -179,8 +195,8 @@ export function RegistersView({ study, update, itemId, onOpenRow, notify }: Prop
                             <tr>
                               <th>Line</th>
                               <th>Node</th>
-                              {ITEM_KINDS.filter((k) => k !== kind).map((k) => (
-                                <th key={k}>{ITEM_LABEL[k]}</th>
+                              {(["scenario", "cause", "consequence", "safeguard"] as Kind[]).filter((k) => k !== kind).map((k) => (
+                                <th key={k}>{LABEL[k]}</th>
                               ))}
                               <th>Initial</th>
                               <th>Residual</th>
@@ -195,8 +211,8 @@ export function RegistersView({ study, update, itemId, onOpenRow, notify }: Prop
                                   </button>
                                 </td>
                                 <td>{study.nodes[nodeIndex.get(r.nodeId) ?? -1]?.name}</td>
-                                {ITEM_KINDS.filter((k) => k !== kind).map((k) => (
-                                  <td key={k}>{label(r[ITEM_FIELD[k]])}</td>
+                                {(["scenario", "cause", "consequence", "safeguard"] as Kind[]).filter((k) => k !== kind).map((k) => (
+                                  <td key={k}>{label(r, k)}</td>
                                 ))}
                                 <td className="dash-badge"><RiskBadge cls={riskClass(m, r.likelihood, r.severity)} /></td>
                                 <td className="dash-badge"><RiskBadge cls={riskClass(m, r.residualLikelihood, r.residualSeverity)} /></td>
@@ -204,9 +220,9 @@ export function RegistersView({ study, update, itemId, onOpenRow, notify }: Prop
                             ))}
                           </tbody>
                         </table>
-                        <div className="trace-actions">
+                        {kind !== "scenario" && <div className="trace-actions">
                           <label>
-                            <span className="muted">Same {ITEM_LABEL[kind].toLowerCase()} as another code? Merge {item.code} into</span>
+                            <span className="muted">Same {LABEL[kind].toLowerCase()} as another code? Merge {item.code} into</span>
                             <select
                               value=""
                               onChange={(e) => {
@@ -215,8 +231,8 @@ export function RegistersView({ study, update, itemId, onOpenRow, notify }: Prop
                               }}
                             >
                               <option value="">Choose…</option>
-                              {study.items
-                                .filter((i) => i.kind === kind && i.id !== item.id)
+                              {entries
+                                .filter((i) => i.id !== item.id)
                                 .map((i) => (
                                   <option key={i.id} value={i.id}>
                                     {i.code} {i.text.slice(0, 60)}
@@ -224,7 +240,7 @@ export function RegistersView({ study, update, itemId, onOpenRow, notify }: Prop
                                 ))}
                             </select>
                           </label>
-                        </div>
+                        </div>}
                       </td>
                     </tr>
                   )}

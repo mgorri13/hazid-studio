@@ -6,6 +6,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { message } from "@tauri-apps/plugin-dialog";
 import * as api from "../api";
+import { load, store } from "../settings";
 import { newNode, uid } from "../defaults";
 import { MARKUP_COLORS, addDevFile, cappedScale, exportPng, isPdf, markupColor, openDrawing, type Drawing } from "../pid";
 import type { Attachment, Markup, Node, Study } from "../types";
@@ -166,9 +167,13 @@ function Viewer({
 }) {
   const [drawing, setDrawing] = useState<Drawing | null>(null);
   const [error, setError] = useState("");
-  const [page, setPage] = useState(() => study.markups.find((m) => m.id === markupId)?.page ?? 1);
+  // Zoom, page and scroll position are remembered per drawing on this computer, so coming back to a
+  // P&ID shows it as it was left.
+  const viewKey = `pid.view.${pid.id}`;
+  const saved = useRef(load<{ zoom: number; page: number; left: number; top: number } | null>(viewKey, null));
+  const [page, setPage] = useState(() => study.markups.find((m) => m.id === markupId)?.page ?? saved.current?.page ?? 1);
   const [size, setSize] = useState<{ w: number; h: number } | null>(null);
-  const [zoom, setZoom] = useState(0);
+  const [zoom, setZoom] = useState(() => saved.current?.zoom ?? 0);
   const [tool, setTool] = useState<Tool>("navigate");
   const [selected, setSelected] = useState<string | null>(markupId ?? null);
   const [drag, setDrag] = useState<Drag | null>(null);
@@ -219,6 +224,41 @@ function Viewer({
   );
 
   // First display of a page: fit it to the width of the viewer.
+  // Restore the scroll position once the remembered zoom is laid out (unless a box is being shown).
+  const restored = useRef(false);
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    const v = saved.current;
+    if (restored.current || !el || !size || !zoom || !sheet.current) return;
+    restored.current = true;
+    if (v && !markupId && v.page === page) {
+      el.scrollLeft = v.left;
+      el.scrollTop = v.top;
+    }
+  });
+
+  // Remember the view while it changes. The position is read while the view is on screen (once it
+  // is gone the browser reports 0).
+  const pos = useRef({ left: saved.current?.left ?? 0, top: saved.current?.top ?? 0 });
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el || !zoom) return;
+    const save = () => store(viewKey, { zoom, page, ...pos.current });
+    let t = 0;
+    const onScroll = () => {
+      pos.current = { left: el.scrollLeft, top: el.scrollTop };
+      window.clearTimeout(t);
+      t = window.setTimeout(save, 200);
+    };
+    save();
+    el.addEventListener("scroll", onScroll);
+    return () => {
+      window.clearTimeout(t);
+      el.removeEventListener("scroll", onScroll);
+      save();
+    };
+  }, [zoom, page, viewKey]);
+
   useLayoutEffect(() => {
     if (size && zoom === 0) fit("width");
   }, [size, zoom, fit]);

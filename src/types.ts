@@ -20,18 +20,18 @@ export interface Study {
   changelog: ChangeEntry[];
   /** Named snapshots of the study. */
   versions: Version[];
-  /** Coded hazards, causes, consequences and safeguards that worksheet lines refer to. */
+  /** Coded causes, consequences and safeguards that worksheet lines refer to. */
   items: Item[];
   /** Next number for each kind of item code. Numbers are never reused. */
   nextCodes: Record<ItemKind, number>;
 }
 
-export type ItemKind = "hazard" | "cause" | "consequence" | "safeguard";
-export const ITEM_KINDS: ItemKind[] = ["hazard", "cause", "consequence", "safeguard"];
-export const ITEM_PREFIX: Record<ItemKind, string> = { hazard: "H", cause: "CA", consequence: "CO", safeguard: "SG" };
-export const ITEM_LABEL: Record<ItemKind, string> = { hazard: "Hazard", cause: "Cause", consequence: "Consequence", safeguard: "Safeguard" };
+export type ItemKind = "cause" | "consequence" | "safeguard";
+export const ITEM_KINDS: ItemKind[] = ["cause", "consequence", "safeguard"];
+export const ITEM_PREFIX: Record<ItemKind, string> = { cause: "CA", consequence: "CO", safeguard: "SG" };
+export const ITEM_LABEL: Record<ItemKind, string> = { cause: "Cause", consequence: "Consequence", safeguard: "Safeguard" };
 
-/** A hazard, cause, consequence or safeguard with a code that is the same wherever it is used. */
+/** A cause, consequence or safeguard with a code that is the same wherever it is used. */
 export interface Item {
   id: string;
   kind: ItemKind;
@@ -41,7 +41,7 @@ export interface Item {
 }
 
 /** The field of a row that refers to an item of each kind. */
-export const ITEM_FIELD = { hazard: "hazardId", cause: "causeId", consequence: "consequenceId", safeguard: "safeguardId" } as const;
+export const ITEM_FIELD = { cause: "causeId", consequence: "consequenceId", safeguard: "safeguardId" } as const;
 
 /** Study content that undo, redo and versions act on (everything but the log and the versions). */
 export type StudyContent = Omit<Study, "changelog" | "versions">;
@@ -129,8 +129,8 @@ export type Status = "Open" | "In progress" | "Closed";
 export const STATUSES: Status[] = ["Open", "In progress", "Closed"];
 
 /**
- * One worksheet line: one hazard, cause, consequence and safeguard. Consecutive lines that refer
- * to the same hazard, cause and consequence form a group (see groups.ts).
+ * One worksheet line: one cause, consequence and safeguard of a hazardous scenario. Consecutive
+ * lines with the same scenario, mode, cause and consequence form a group (see groups.ts).
  */
 export interface Row {
   id: string;
@@ -140,7 +140,6 @@ export interface Row {
   /** Operating mode; empty when the line applies to every mode. */
   mode: string;
   /** Items this line refers to ("" when not filled in). */
-  hazardId: string;
   causeId: string;
   consequenceId: string;
   safeguardId: string;

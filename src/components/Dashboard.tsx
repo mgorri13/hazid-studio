@@ -106,9 +106,9 @@ export function Dashboard({ study, onOpenNode, onOpenRow, onGo }: Props) {
               <button key={r.id} className="dash-risk" onClick={() => onOpenRow(r.first)}>
                 <span className="ref">{scenarioRef(refs, r)}</span>
                 <span className="dash-risk-text">
-                  <b>{itemLabel(items, r.first.consequenceId) || itemLabel(items, r.first.hazardId) || r.first.scenario || "—"}</b>
+                  <b>{itemLabel(items, r.first.consequenceId) || r.first.scenario || "—"}</b>
                   <span className="muted">
-                    {itemLabel(items, r.first.hazardId)} · {nodeName.get(r.nodeId)}
+                    {[r.first.scenario, nodeName.get(r.nodeId)].filter(Boolean).join(" · ")}
                     {r.first.mode && ` · ${r.first.mode}`}
                   </span>
                 </span>

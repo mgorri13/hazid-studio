@@ -6,6 +6,7 @@ import { ask, message } from "@tauri-apps/plugin-dialog";
 import * as api from "./api";
 import { KeyMapContext, dispatch, useCommands } from "./bus";
 import { DEFAULT_MATRIX, copyCategories, defaultCategories, mergeCategories, newNode, newStudy } from "./defaults";
+import { withScenario } from "./groups";
 import { relativeTime } from "./history";
 import { COMMAND, hint, loadKeyMap, match, menuAccelerators, saveKeyMap, type KeyMap } from "./keymap";
 import * as mx from "./matrix";
@@ -689,6 +690,7 @@ export default function App() {
                 onOpenItem={(itemId) => setView({ kind: "registers", itemId })}
                 onOpenMarkup={openMarkup}
                 onOpenPids={() => setView({ kind: "pids" })}
+                onNewScenario={(name) => setDatabase((db) => withScenario(db, name))}
               />
             )}
             {view.kind === "pids" && (

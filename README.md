@@ -12,9 +12,11 @@ computer, stored as `risk-database.json` and `risk-matrix.json` in the app data 
 
 - **Dashboard** (start page): progress, risk profile (current vs residual), open actions, highest risks, coverage of
   nodes, operating modes and the hazardous-scenario checklist, recent changes.
-- **Traceability**: every hazard, cause, consequence and safeguard gets a study-wide code (`H-001`, `CA-001`,
-  `CO-001`, `SG-001`) that never changes. Each worksheet line is one cause, one consequence and one safeguard;
-  consecutive lines with the same hazard, cause and consequence are shown as merged groups. Picking an existing item
+- **Traceability**: every cause, consequence and safeguard gets a study-wide code (`CA-001`, `CO-001`, `SG-001`)
+  that never changes. Each worksheet line is one cause, one consequence and one safeguard of a hazardous scenario;
+  consecutive lines with the same scenario (and mode), cause and consequence are shown as merged groups. A hazardous
+  scenario can be typed in the worksheet: a new one is added to the study's and the shared risk database
+  (category "Added from worksheet"). Picking an existing item
   from the autocomplete (or typing exactly its text) links to the same code, so the **Traceability** view shows, for
   example, how many different consequences one safeguard protects against. Initial risk is rated per
   cause–consequence scenario; residual risk per safeguard line. The Excel export has the same merged layout and a
@@ -22,7 +24,10 @@ computer, stored as `risk-database.json` and `risk-matrix.json` in the app data 
 - **Worksheet** per node that works like a spreadsheet: <kbd>Tab</kbd>/<kbd>Enter</kbd>/arrow keys move between cells,
   clicking anywhere in a cell edits it, <kbd>Esc</kbd> reverts the cell, <kbd>Alt</kbd>+<kbd>Enter</kbd> adds a line
   (or another safeguard).
-  - <kbd>Alt</kbd>+<kbd>Enter</kbd> adds a line under the hazard, cause or consequence of the current column
+  - Drag over cells (or click the Ref column for whole lines) and copy, cut and paste with
+    <kbd>⌘/Ctrl</kbd>+<kbd>C</kbd>/<kbd>X</kbd>/<kbd>V</kbd>, also to and from Excel. Pasted lines keep their codes.
+  - Columns can be hidden (eye icon, or the Columns menu) and resized by dragging their edge; long texts wrap.
+  - <kbd>Alt</kbd>+<kbd>Enter</kbd> adds a line under the scenario, cause or consequence of the current column
     (another cause, consequence or safeguard); <kbd>⌘/Ctrl</kbd>+<kbd>D</kbd> makes a cell the same as the line above
     (same code, so the lines group).
   - **Autocomplete** from the coded items of the study, with an inline preview, the code and the lines where each
@@ -30,7 +35,7 @@ computer, stored as `risk-database.json` and `risk-matrix.json` in the app data 
   - **Operating modes** (normal operation, maintenance…): a list per study, the modes assessed per node, a mode per
     row and mode tabs in the worksheet.
   - **Automatic action ids** (A-001, A-002…) for every recommendation, never reused.
-- **P&ID viewer** (PDF or image): zoom and pan, box the area of each node and add a note; clicking a box opens that
+- **P&ID viewer** (PDF or image), which remembers the zoom and position of each drawing: zoom and pan, box the area of each node and add a note; clicking a box opens that
   node's worksheet. The marked-up page can be exported as PNG.
 - **Undo/redo** of every edit, a **change log** (who changed what, before → after) and named **versions** that can be
   compared with the current study and restored.
@@ -39,7 +44,8 @@ computer, stored as `risk-database.json` and `risk-matrix.json` in the app data 
   follow the user's choices.
 - Collapsible, resizable sidebar (<kbd>⌘/Ctrl</kbd>+<kbd>B</kbd>).
 
-Files from earlier versions are converted when opened: identical texts share one code, a row with several safeguards
+Files from earlier versions are converted when opened: a hazard becomes the line's hazardous scenario when it had none
+(otherwise its text goes to the comments), identical texts share one code, a row with several safeguards
 becomes one line per safeguard (its recommendation and action stay on the first line), and existing recommendations
 receive action ids.
 

@@ -58,7 +58,7 @@ export const COMMANDS: Command[] = [
   },
   { id: "ws-linebreak", label: "Line break in a cell", group: "Worksheet", scope: "worksheet", keys: ["Alt+Shift+Enter"] },
   { id: "ws-cancel", label: "Undo typing in cell", group: "Worksheet", scope: "worksheet", keys: ["Escape"] },
-  { id: "ws-add-row", label: "New hazard (blank line below this hazard)", group: "Worksheet", scope: "worksheet", keys: ["Mod+Enter"], menu: true },
+  { id: "ws-add-row", label: "New hazardous scenario (blank line below this scenario group)", group: "Worksheet", scope: "worksheet", keys: ["Mod+Enter"], menu: true },
   {
     id: "ws-continue",
     label: "Another safeguard for this consequence (new line below)",

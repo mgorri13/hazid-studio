@@ -50,7 +50,7 @@ export function ActionsView({
               <th className="c-action">Action</th>
               <th className="c-ref">Ref</th>
               <th className="c-gw">Node</th>
-              <th>Hazard · consequence · safeguard</th>
+              <th>Scenario · cause · consequence · safeguard</th>
               <th>Recommendation</th>
               <th className="c-owner">Owner</th>
               <th className="c-status">Status</th>
@@ -70,7 +70,8 @@ export function ActionsView({
                   {r.mode && <div className="muted">{r.mode}</div>}
                 </td>
                 <td className="text">
-                  {[r.hazardId, r.consequenceId, r.safeguardId].map((id) =>
+                  {r.scenario && <div className="trace-line">{r.scenario}</div>}
+                  {[r.causeId, r.consequenceId, r.safeguardId].map((id) =>
                     itemLabel(items, id) ? (
                       <div key={id} className="trace-line">
                         {itemLabel(items, id)}

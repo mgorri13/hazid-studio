@@ -6,7 +6,6 @@ import { ITEM_LABEL, type ChangeEntry, type Row, type Study, type StudyContent }
 const ROW_FIELDS: [keyof Row, string][] = [
   ["scenario", "Hazardous scenario"],
   ["mode", "Operating mode"],
-  ["hazardId", "Hazard"],
   ["causeId", "Cause"],
   ["consequenceId", "Consequence"],
   ["likelihood", "Likelihood"],
@@ -41,13 +40,13 @@ export function contentOf(s: Study): StudyContent {
   return content;
 }
 
-/** Short description of a line for the log: its hazard and consequence codes and texts. */
+/** Short description of a line for the log: its scenario, consequence and safeguard. */
 function lineSummary(s: StudyContent, r: Row): string {
   const label = (id: string) => {
     const it = s.items.find((i) => i.id === id);
     return it ? `${it.code} ${it.text}`.trim() : "";
   };
-  return [label(r.hazardId), label(r.consequenceId), label(r.safeguardId)].filter(Boolean).join(" · ") || r.scenario;
+  return [r.scenario, label(r.consequenceId), label(r.safeguardId)].filter(Boolean).join(" · ");
 }
 
 function rowValue(s: StudyContent, row: Row, field: keyof Row): string {

@@ -1,24 +1,24 @@
 // Worksheet structure: coded items, groups of lines and cause–consequence scenarios.
 //
-// Every line holds one hazard, cause, consequence and safeguard. Consecutive lines of a node that
-// refer to the same hazard (with the same scenario and mode) form a hazard group; within it, lines
-// with the same cause form a cause group, and within that, the same consequence a consequence
-// group: one cause–consequence scenario, rated once, with one line per safeguard.
+// Every line holds one cause, consequence and safeguard of a hazardous scenario. Consecutive lines
+// of a node with the same hazardous scenario and mode form a scenario group; within it, lines with
+// the same cause form a cause group, and within that, the same consequence a consequence group:
+// one cause–consequence scenario, rated once, with one line per safeguard.
 // The Excel export applies the same rule (src-tauri/src/export.rs, group_starts).
 import { uid } from "./defaults";
 import { riskClass, rowRefs } from "./risk";
-import { ITEM_FIELD, ITEM_PREFIX, type Item, type ItemKind, type RiskClass, type Row, type Study, type StudyContent } from "./types";
+import { ITEM_FIELD, ITEM_PREFIX, type Item, type ItemKind, type RiskCategory, type RiskClass, type Row, type Study, type StudyContent } from "./types";
 
 export type Level = 0 | 1 | 2;
 
-/** `starts[level][i]`: line i opens a new hazard (0), cause (1) or consequence (2) group. */
+/** `starts[level][i]`: line i opens a new scenario (0), cause (1) or consequence (2) group. */
 export function groupStarts(rows: Row[]): [boolean[], boolean[], boolean[]] {
   const n = rows.length;
   const starts: [boolean[], boolean[], boolean[]] = [Array(n).fill(true), Array(n).fill(true), Array(n).fill(true)];
   for (let i = 1; i < n; i++) {
     const a = rows[i - 1];
     const b = rows[i];
-    const h = !!b.hazardId && a.hazardId === b.hazardId && a.scenario === b.scenario && a.mode === b.mode;
+    const h = !!b.scenario.trim() && a.scenario === b.scenario && a.mode === b.mode;
     const c = h && !!b.causeId && a.causeId === b.causeId;
     const q = c && !!b.consequenceId && a.consequenceId === b.consequenceId;
     starts[0][i] = !h;
@@ -57,7 +57,7 @@ export function createItem<T extends StudyContent>(s: T, kind: ItemKind, text: s
 /** Removes items no line refers to any more (their codes are not reused). */
 export function pruneItems<T extends StudyContent>(s: T): T {
   const used = new Set<string>();
-  for (const r of s.rows) for (const id of [r.hazardId, r.causeId, r.consequenceId, r.safeguardId]) if (id) used.add(id);
+  for (const r of s.rows) for (const id of [r.causeId, r.consequenceId, r.safeguardId]) if (id) used.add(id);
   if (s.items.every((i) => used.has(i.id))) return s;
   return { ...s, items: s.items.filter((i) => used.has(i.id)) };
 }
@@ -66,7 +66,7 @@ export function pruneItems<T extends StudyContent>(s: T): T {
 export function usage(s: Pick<StudyContent, "rows">): Map<string, Row[]> {
   const out = new Map<string, Row[]>();
   for (const r of s.rows) {
-    for (const id of [r.hazardId, r.causeId, r.consequenceId, r.safeguardId]) {
+    for (const id of [r.causeId, r.consequenceId, r.safeguardId]) {
       if (!id) continue;
       const list = out.get(id);
       if (list) list.push(r);
@@ -104,7 +104,7 @@ export function scenarios(s: Pick<Study, "nodes" | "rows" | "matrix">, nodeId?: 
       const first = rows[0];
       const residuals = rows.map((r) => riskClass(s.matrix, r.residualLikelihood, r.residualSeverity)).filter(Boolean) as RiskClass[];
       const residual = residuals.sort((x, y) => rankOf(s, x) - rankOf(s, y))[0];
-      const filled = rows.some((r) => r.hazardId || r.causeId || r.consequenceId || r.safeguardId || r.likelihood != null);
+      const filled = rows.some((r) => r.scenario || r.causeId || r.consequenceId || r.safeguardId || r.likelihood != null);
       if (filled) {
         out.push({
           id: first.id,
@@ -132,3 +132,23 @@ export function scenarioRef(refs: Map<string, string>, sc: Scenario): string {
 }
 
 export { rowRefs };
+
+/** Category for hazardous scenarios written in a worksheet that were not in the risk database. */
+export const ADDED_CATEGORY = "Added from worksheet";
+
+/** The scenario named like `name` (ignoring case and spacing) in these categories, if any. */
+export function findScenario(categories: RiskCategory[], name: string): string | undefined {
+  const key = name.trim().replace(/\s+/g, " ").toLowerCase();
+  for (const c of categories) for (const s of c.scenarios) if (s.name.trim().replace(/\s+/g, " ").toLowerCase() === key) return s.name;
+  return undefined;
+}
+
+/** Categories with `name` added to ADDED_CATEGORY (created when needed), unless it is already there. */
+export function withScenario(categories: RiskCategory[], name: string): RiskCategory[] {
+  const n = name.trim();
+  if (!n || findScenario(categories, n)) return categories;
+  const at = categories.findIndex((c) => c.name === ADDED_CATEGORY);
+  const scenario = { id: uid(), name: n, description: "" };
+  if (at === -1) return [...categories, { id: uid(), name: ADDED_CATEGORY, scenarios: [scenario] }];
+  return categories.map((c, i) => (i === at ? { ...c, scenarios: [...c.scenarios, scenario] } : c));
+}

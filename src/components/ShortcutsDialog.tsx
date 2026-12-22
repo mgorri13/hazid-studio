@@ -120,6 +120,13 @@ export function ShortcutsDialog({ keymap, onChange, onClose, onRecording }: Prop
             </section>
           ))}
           <section className="sc-group">
+            <h3>Worksheet selection and clipboard</h3>
+            <div className="sc-row"><span className="sc-label">Select cells</span><span className="sc-keys">drag over cells · Shift+click · <kbd>{formatBinding("Shift+ArrowDown")}</kbd></span></div>
+            <div className="sc-row"><span className="sc-label">Select whole lines</span><span className="sc-keys">click Ref · Shift+click Ref</span></div>
+            <div className="sc-row"><span className="sc-label">Copy, cut, paste (cells, lines, to and from Excel)</span><span className="sc-keys"><kbd>{formatBinding("Mod+C")}</kbd> <kbd>{formatBinding("Mod+X")}</kbd> <kbd>{formatBinding("Mod+V")}</kbd></span></div>
+            <div className="sc-row"><span className="sc-label">Clear selected cells / delete selected lines</span><span className="sc-keys"><kbd>{formatBinding("Backspace")}</kbd></span></div>
+          </section>
+          <section className="sc-group">
             <h3>P&ID viewer</h3>
             <div className="sc-row"><span className="sc-label">Navigate / Mark up tool</span><span className="sc-keys"><kbd>V</kbd> <kbd>M</kbd></span></div>
             <div className="sc-row"><span className="sc-label">Zoom</span><span className="sc-keys"><kbd>+</kbd> <kbd>−</kbd> · {formatBinding("Mod+")}scroll</span></div>

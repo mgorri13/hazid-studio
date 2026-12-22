@@ -1,6 +1,6 @@
 [package]
 name = "hazid-studio"
-version = "0.4.0"
+version = "0.5.0"
 description = "HAZID study tool"
 authors = ["Martin Gorriaran"]
 license = "MIT"
