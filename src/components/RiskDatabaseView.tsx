@@ -12,6 +12,8 @@ interface Props {
   onChange: (fn: (c: RiskCategory[]) => RiskCategory[]) => void;
   onDatabaseToStudy: () => void;
   onStudyToDatabase: () => void;
+  /** Removes the study's hazards that no worksheet line uses. */
+  onRemoveUnused: () => void;
 }
 
 export function RiskDatabaseView(props: Props) {
@@ -68,7 +70,7 @@ export function RiskDatabaseView(props: Props) {
         <h1>Risk database</h1>
         <div className="segmented">
           <button className={props.scope === "database" ? "active" : ""} onClick={() => props.onScope("database")}>
-            All studies
+            Suggested hazards
           </button>
           <button className={props.scope === "study" ? "active" : ""} onClick={() => props.onScope("study")}>
             This study
@@ -78,7 +80,7 @@ export function RiskDatabaseView(props: Props) {
       <div className="db-intro">
         <p className="muted">
           {props.scope === "database"
-            ? "Your library of risk categories and hazardous scenarios, stored on this computer. New studies start with a copy of it."
+            ? "The hazards offered by “Show suggested hazards” in every study, stored on this computer. New studies start empty."
             : "The categories and hazardous scenarios available in this study, saved inside the .hazid file. Renaming one does not change rows that already use it."}{" "}
           {categories.length} categories · {total} hazardous scenarios.
         </p>
@@ -87,9 +89,14 @@ export function RiskDatabaseView(props: Props) {
             Add to this study
           </button>
         ) : (
-          <button className="btn" onClick={props.onStudyToDatabase} title="Adds categories and scenarios the database does not have yet">
-            Save to database
-          </button>
+          <>
+            <button className="btn" onClick={props.onRemoveUnused} title="Removes the hazards that no worksheet line of this study uses">
+              Remove unused
+            </button>
+            <button className="btn" onClick={props.onStudyToDatabase} title="Adds categories and scenarios the suggested hazards do not have yet">
+              Save to suggested
+            </button>
+          </>
         )}
       </div>
 

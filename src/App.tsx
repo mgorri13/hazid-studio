@@ -5,12 +5,12 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ask, message } from "@tauri-apps/plugin-dialog";
 import * as api from "./api";
 import { KeyMapContext, dispatch, useCommands } from "./bus";
-import { DEFAULT_MATRIX, copyCategories, defaultCategories, mergeCategories, newNode, newStudy } from "./defaults";
+import { DEFAULT_MATRIX, defaultCategories, mergeCategories, newNode, newStudy } from "./defaults";
 import { withScenario } from "./groups";
 import { relativeTime } from "./history";
 import { COMMAND, hint, loadKeyMap, match, menuAccelerators, saveKeyMap, type KeyMap } from "./keymap";
 import * as mx from "./matrix";
-import { loadPreferences, savePreferences, type Preferences } from "./settings";
+import { load as loadSetting, store as storeSetting, loadPreferences, savePreferences, type Preferences } from "./settings";
 import { useStudyStore } from "./store";
 import type { ChangeEntry, Markup, RiskCategory, RiskMatrix, Row, Study } from "./types";
 import { StudyView } from "./components/StudyView";
@@ -55,6 +55,8 @@ const RECOVERY_DELAY_MS = 8000;
 export default function App() {
   const [database, setDatabaseState] = useState<RiskCategory[]>(defaultCategories);
   const [defaultMatrix, setDefaultMatrixState] = useState<RiskMatrix>(() => structuredClone(DEFAULT_MATRIX));
+  // Off every time the app starts: hazards are written by the team unless they ask for suggestions.
+  const [showSuggested, setShowSuggested] = useState(false);
   const [prefs, setPrefs] = useState<Preferences>(loadPreferences);
   const [osUser, setOsUser] = useState("");
   const author = prefs.author.trim() || osUser;
@@ -62,7 +64,7 @@ export default function App() {
   authorRef.current = author;
 
   const studyStore = useStudyStore(
-    () => newStudy(database, defaultMatrix),
+    () => newStudy(defaultMatrix),
     useCallback(() => authorRef.current, []),
   );
   const { study, update, updateMeta, dirty } = studyStore;
@@ -182,7 +184,7 @@ export default function App() {
     } catch (e) {
       return fail(e);
     }
-    load(newStudy(state.current.database, state.current.defaultMatrix), null);
+    load(newStudy(state.current.defaultMatrix), null);
   };
 
   const openFile = async (given?: string) => {
@@ -249,6 +251,15 @@ export default function App() {
     } catch (e) {
       fail(e);
     }
+  };
+
+  const removeUnused = () => {
+    const used = new Set(cur().rows.map((r) => r.scenario));
+    const keep = (cs: RiskCategory[]) =>
+      cs.map((c) => ({ ...c, scenarios: c.scenarios.filter((s) => used.has(s.name)) })).filter((c) => c.scenarios.length > 0);
+    const removed = countScenarios(cur().categories) - countScenarios(keep(cur().categories));
+    if (removed > 0) update((s) => ({ ...s, categories: keep(s.categories) }));
+    flash(removed > 0 ? `Removed ${removed} unused hazard(s) from this study (undo to get them back)` : "Every hazard in this study is used in a worksheet");
   };
 
   const databaseToStudy = () => {
@@ -402,14 +413,18 @@ export default function App() {
     const startup = async () => {
       try {
         const [db, matrix] = await Promise.all([api.loadRiskDatabase(), api.loadDefaultMatrix()]);
-        if (db) setDatabaseState(db);
+        if (db) {
+          setDatabaseState(db);
+          // Databases saved by earlier versions may lack some of the built-in suggestions: add them once.
+          if (!loadSetting("database.suggested", false)) setDatabase((d) => mergeCategories(d, defaultCategories()));
+        }
+        storeSetting("database.suggested", true);
         if (matrix) setDefaultMatrixState(matrix);
         // The untouched startup study was created from the built-in defaults; give it the user's.
         if (!state.current.dirty && !state.current.path) {
           const s = cur();
           studyStore.reset({
             ...s,
-            categories: db ? copyCategories(db) : s.categories,
             matrix: matrix ? structuredClone(matrix) : s.matrix,
           });
         }
@@ -690,6 +705,9 @@ export default function App() {
                 onOpenItem={(itemId) => setView({ kind: "registers", itemId })}
                 onOpenMarkup={openMarkup}
                 onOpenPids={() => setView({ kind: "pids" })}
+                library={database}
+                showSuggested={showSuggested}
+                onShowSuggested={setShowSuggested}
                 onNewScenario={(name) => setDatabase((db) => withScenario(db, name))}
               />
             )}
@@ -757,6 +775,7 @@ export default function App() {
                 onChange={dbScope === "database" ? setDatabase : (fn) => update((s) => ({ ...s, categories: fn(s.categories) }))}
                 onDatabaseToStudy={databaseToStudy}
                 onStudyToDatabase={studyToDatabase}
+                onRemoveUnused={removeUnused}
               />
             )}
           </main>

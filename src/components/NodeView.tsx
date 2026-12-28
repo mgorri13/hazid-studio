@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { newRow } from "../defaults";
 import { load, store } from "../settings";
-import type { Markup, Node, Study } from "../types";
+import { findScenario, withScenario } from "../groups";
+import type { Markup, Node, RiskCategory, Study } from "../types";
 import { markupColor } from "../markup";
 import { Worksheet } from "./Worksheet";
 
@@ -19,9 +20,13 @@ interface Props {
   onOpenPids: () => void;
   /** A hazardous scenario typed in the worksheet that is new: added to the shared risk database. */
   onNewScenario: (name: string) => void;
+  /** Suggested hazards (the shared database), hidden until asked for. */
+  library: RiskCategory[];
+  showSuggested: boolean;
+  onShowSuggested: (show: boolean) => void;
 }
 
-export function NodeView({ study, node, update, highlightId, notify, onOpenItem, onOpenMarkup, onOpenPids, onNewScenario }: Props) {
+export function NodeView({ study, node, update, highlightId, notify, onOpenItem, onOpenMarkup, onOpenPids, onNewScenario, library, showSuggested, onShowSuggested }: Props) {
   const [showChecklist, setShowChecklist] = useState(() => !highlightId && load("panel.checklist", true));
   // "" shows every row; a mode shows that mode's rows (and new rows get it).
   const [mode, setMode] = useState("");
@@ -51,15 +56,45 @@ export function NodeView({ study, node, update, highlightId, notify, onOpenItem,
       const row = newRow(node.id, scenario, mode);
       const last = s.rows.map((r) => r.nodeId).lastIndexOf(node.id);
       const at = last === -1 ? s.rows.length : last + 1;
-      return { ...s, rows: [...s.rows.slice(0, at), row, ...s.rows.slice(at)] };
+      return { ...s, categories: withScenario(s.categories, scenario, library), rows: [...s.rows.slice(0, at), row, ...s.rows.slice(at)] };
     });
 
   const usage = new Map<string, number>();
   for (const r of rows) usage.set(r.scenario, (usage.get(r.scenario) ?? 0) + 1);
   const allScenarios = study.categories.flatMap((c) => c.scenarios);
   const covered = allScenarios.filter((sc) => usage.has(sc.name)).length;
+  // Suggestions already in the study are listed with the study's own hazards.
+  const suggested = showSuggested
+    ? library
+        .map((c) => ({ ...c, scenarios: c.scenarios.filter((sc) => sc.name.trim() && !findScenario(study.categories, sc.name)) }))
+        .filter((c) => c.scenarios.length > 0)
+    : [];
   const tabModes = node.modes.filter((md) => study.modes.includes(md));
   const otherModes = [...new Set(nodeRows.map((r) => r.mode).filter((md) => md && !tabModes.includes(md)))];
+
+  const toggleSuggested = () => {
+    if (!showSuggested) setShowChecklist(true);
+    onShowSuggested(!showSuggested);
+  };
+
+  const group = (cat: RiskCategory) => (
+    <div key={cat.id} className="checklist-group">
+      <div className="checklist-cat">{cat.name}</div>
+      <div className="chips">
+        {cat.scenarios.map((sc) => (
+          <button
+            key={sc.id}
+            className={`chip ${usage.has(sc.name) ? "used" : ""}`}
+            title={`${sc.description}\n\nClick to add a row for this hazardous scenario.`}
+            onClick={() => addScenarioRow(sc.name)}
+          >
+            {sc.name}
+            {usage.has(sc.name) && <span className="chip-count">{usage.get(sc.name)}</span>}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
 
   return (
     <div className="page wide">
@@ -109,32 +144,34 @@ export function NodeView({ study, node, update, highlightId, notify, onOpenItem,
       </div>
 
       <section className="checklist-panel">
-        <button className="panel-toggle" onClick={() => setShowChecklist((v) => !v)}>
-          <span>{showChecklist ? "▾" : "▸"} Hazardous scenario checklist{mode && ` · ${mode}`}</span>
-          <span className="muted">
-            {covered} of {allScenarios.length} addressed
-          </span>
-        </button>
+        <div className="checklist-head">
+          <button className="panel-toggle" onClick={() => setShowChecklist((v) => !v)}>
+            <span>{showChecklist ? "▾" : "▸"} Hazards in this study{mode && ` · ${mode}`}</span>
+            {allScenarios.length > 0 && (
+              <span className="muted">
+                {covered} of {allScenarios.length} addressed
+              </span>
+            )}
+          </button>
+          <button className={`btn ${showSuggested ? "active" : ""}`} aria-pressed={showSuggested} onClick={toggleSuggested}>
+            {showSuggested ? "Hide suggested hazards" : "Show suggested hazards"}
+          </button>
+        </div>
         {showChecklist && (
           <div className="checklist-groups">
-            {study.categories.map((cat) => (
-              <div key={cat.id} className="checklist-group">
-                <div className="checklist-cat">{cat.name}</div>
-                <div className="chips">
-                  {cat.scenarios.map((sc) => (
-                    <button
-                      key={sc.id}
-                      className={`chip ${usage.has(sc.name) ? "used" : ""}`}
-                      title={`${sc.description}\n\nClick to add a row for this hazardous scenario.`}
-                      onClick={() => addScenarioRow(sc.name)}
-                    >
-                      {sc.name}
-                      {usage.has(sc.name) && <span className="chip-count">{usage.get(sc.name)}</span>}
-                    </button>
-                  ))}
-                </div>
+            {allScenarios.length === 0 && (
+              <p className="muted checklist-empty">
+                No hazards yet. Write them in the “Hazardous scenario” column of the worksheet, or show the suggested ones and click those that apply.
+              </p>
+            )}
+            {study.categories.filter((c) => c.scenarios.length > 0).map(group)}
+            {showSuggested && (
+              <div className="checklist-suggested">
+                <span>Suggested hazards</span>
+                <span className="muted">Click one to add it to the worksheet and to this study.</span>
               </div>
-            ))}
+            )}
+            {suggested.map(group)}
           </div>
         )}
       </section>
@@ -163,6 +200,8 @@ export function NodeView({ study, node, update, highlightId, notify, onOpenItem,
         notify={notify}
         onOpenItem={onOpenItem}
         onNewScenario={onNewScenario}
+        library={library}
+        showSuggested={showSuggested}
       />
     </div>
   );

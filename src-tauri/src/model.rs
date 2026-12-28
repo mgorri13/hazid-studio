@@ -50,7 +50,8 @@ pub struct Item {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+// The app only keeps the kinds it uses, so a kind missing from its data starts at 1.
+#[serde(rename_all = "camelCase", default)]
 pub struct Codes {
     pub hazard: u32,
     pub cause: u32,

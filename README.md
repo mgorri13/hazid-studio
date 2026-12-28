@@ -12,10 +12,12 @@ computer, stored as `risk-database.json` and `risk-matrix.json` in the app data 
 
 - **Dashboard** (start page): progress, risk profile (current vs residual), open actions, highest risks, coverage of
   nodes, operating modes and the hazardous-scenario checklist, recent changes.
+- **Hazards**: a new study starts with none. Write them in the worksheet, or press **Show suggested hazards** in a node
+  to pick from the shared list on this computer (250 to start with, plus those written in other studies).
 - **Traceability**: every cause, consequence and safeguard gets a study-wide code (`CA-001`, `CO-001`, `SG-001`)
   that never changes. Each worksheet line is one cause, one consequence and one safeguard of a hazardous scenario;
   consecutive lines with the same scenario (and mode), cause and consequence are shown as merged groups. A hazardous
-  scenario can be typed in the worksheet: a new one is added to the study's and the shared risk database
+  scenario can be typed in the worksheet: a new one is added to the study's hazards and to the suggested ones
   (category "Added from worksheet"). Picking an existing item
   from the autocomplete (or typing exactly its text) links to the same code, so the **Traceability** view shows, for
   example, how many different consequences one safeguard protects against. Initial risk is rated per

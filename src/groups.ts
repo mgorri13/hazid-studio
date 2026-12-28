@@ -143,12 +143,18 @@ export function findScenario(categories: RiskCategory[], name: string): string |
   return undefined;
 }
 
-/** Categories with `name` added to ADDED_CATEGORY (created when needed), unless it is already there. */
-export function withScenario(categories: RiskCategory[], name: string): RiskCategory[] {
+/**
+ * Categories with `name` added, unless it is already there. A hazard of `library` keeps its category
+ * and description; any other goes to ADDED_CATEGORY.
+ */
+export function withScenario(categories: RiskCategory[], name: string, library: RiskCategory[] = []): RiskCategory[] {
   const n = name.trim();
   if (!n || findScenario(categories, n)) return categories;
-  const at = categories.findIndex((c) => c.name === ADDED_CATEGORY);
-  const scenario = { id: uid(), name: n, description: "" };
-  if (at === -1) return [...categories, { id: uid(), name: ADDED_CATEGORY, scenarios: [scenario] }];
+  const known = findScenario(library, n);
+  const from = known === undefined ? undefined : library.find((c) => c.scenarios.some((s) => s.name === known));
+  const category = from?.name ?? ADDED_CATEGORY;
+  const at = categories.findIndex((c) => c.name === category);
+  const scenario = { id: uid(), name: known ?? n, description: from?.scenarios.find((s) => s.name === known)?.description ?? "" };
+  if (at === -1) return [...categories, { id: uid(), name: category, scenarios: [scenario] }];
   return categories.map((c, i) => (i === at ? { ...c, scenarios: [...c.scenarios, scenario] } : c));
 }

@@ -254,6 +254,21 @@ mod tests {
         println!("written to {}", dir.display());
     }
 
+    /// Exactly what the app sends for "New study" (src/defaults.ts `newStudy`), which must save.
+    #[test]
+    fn saves_and_exports_a_new_study() {
+        let study: Study = serde_json::from_str(include_str!("../tests-fixtures/new-study.json")).unwrap();
+        let dir = std::env::temp_dir().join(format!("hazid-new-{}", std::process::id()));
+        let blobs = dir.join("blobs");
+        std::fs::create_dir_all(&blobs).unwrap();
+        let file = dir.join("new.hazid");
+        storage::save(&file, &study, &blobs).unwrap();
+        let loaded = storage::load(&file, &blobs).unwrap();
+        assert_eq!(serde_json::to_value(&loaded).unwrap(), serde_json::to_value(&study).unwrap());
+        assert!(loaded.categories.is_empty());
+        export::excel(&dir.join("new.xlsx"), &loaded).unwrap();
+    }
+
     #[test]
     fn opens_v1_files() {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests-fixtures/v1-example.hazid");

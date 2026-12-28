@@ -20,7 +20,7 @@ import { formatBinding, hint, isMac, match } from "../keymap";
 import { riskClass, rowRefs } from "../risk";
 import { load, store } from "../settings";
 import { buildIndex, normKey, type Entry } from "../suggest";
-import { ITEM_FIELD, ITEM_LABEL, STATUSES, type Item, type ItemKind, type Node, type Row, type Study } from "../types";
+import { ITEM_FIELD, ITEM_LABEL, STATUSES, type Item, type ItemKind, type Node, type RiskCategory, type Row, type Study } from "../types";
 import { LevelSelect, RiskBadge } from "./fields";
 import { GridText } from "./GridText";
 
@@ -105,6 +105,9 @@ interface Props {
   onOpenItem: (itemId: string) => void;
   /** A hazardous scenario written here that was not in the database: also add it to the shared database. */
   onNewScenario: (name: string) => void;
+  /** Suggested hazards (the shared database); offered while typing only when `showSuggested`. */
+  library: RiskCategory[];
+  showSuggested: boolean;
 }
 
 type Caret = "start" | "end";
@@ -114,7 +117,7 @@ type Range = { a: Pos; b: Pos; lines: boolean };
 
 const ARROWS: Record<string, [number, number]> = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };
 
-export function Worksheet({ study, node, rows, update, mode, highlightId, notify, onOpenItem, onNewScenario }: Props) {
+export function Worksheet({ study, node, rows, update, mode, highlightId, notify, onOpenItem, onNewScenario, library, showSuggested }: Props) {
   const km = useKeyMap();
   const table = useRef<HTMLTableElement>(null);
   const sink = useRef<HTMLTextAreaElement>(null);
@@ -128,8 +131,12 @@ export function Worksheet({ study, node, rows, update, mode, highlightId, notify
 
   // Hazardous scenarios of the study's database, for the scenario cell's suggestions.
   const scenarioEntries: Entry[] = useMemo(
-    () => study.categories.flatMap((c) => c.scenarios.map((s) => ({ text: s.name, key: normKey(s.name), sources: [], itemId: `scn:${s.name}` }))),
-    [study.categories],
+    () => {
+      const names = [...study.categories, ...(showSuggested ? library : [])].flatMap((c) => c.scenarios.map((s) => s.name));
+      const byKey = new Map(names.filter((n) => n.trim()).reverse().map((n) => [normKey(n), n]));
+      return [...byKey].reverse().map(([key, text]) => ({ text, key, sources: [], itemId: `scn:${text}` }));
+    },
+    [study.categories, library, showSuggested],
   );
 
   // ---- Columns: shown or hidden, and their widths (kept on this computer) ----
@@ -228,17 +235,17 @@ export function Worksheet({ study, node, rows, update, mode, highlightId, notify
   /** Sets the hazardous scenario of a group; a new name is added to the risk databases. */
   const commitScenario = (i: number, text: string) => {
     if (!rows[i]) return;
-    const name = findScenario(study.categories, text) ?? text.trim();
+    const name = findScenario(study.categories, text) ?? findScenario(library, text) ?? text.trim();
     const ids = spanIds(0, i);
     const isNew = !!name && !findScenario(study.categories, name);
     update((s) => ({
       ...s,
-      categories: isNew ? withScenario(s.categories, name) : s.categories,
+      categories: isNew ? withScenario(s.categories, name, library) : s.categories,
       rows: s.rows.map((r) => (ids.has(r.id) ? { ...r, scenario: name } : r)),
     }));
-    if (isNew) {
+    if (isNew && !findScenario(library, name)) {
       onNewScenario(name);
-      notify(`“${name}” added to the risk database (${ADDED_CATEGORY})`);
+      notify(`“${name}” added to this study and to the suggested hazards (${ADDED_CATEGORY})`);
     }
   };
 
@@ -418,9 +425,9 @@ export function Worksheet({ study, node, rows, update, mode, highlightId, notify
               }
             }
           } else if (col === "scenario") {
-            const name = findScenario(s.categories, text) ?? text.trim();
+            const name = findScenario(s.categories, text) ?? findScenario(library, text) ?? text.trim();
             if (name && !findScenario(s.categories, name)) {
-              s = { ...s, categories: withScenario(s.categories, name) };
+              s = { ...s, categories: withScenario(s.categories, name, library) };
               newScenarios.push(name);
             }
             patch.scenario = name;
@@ -449,7 +456,7 @@ export function Worksheet({ study, node, rows, update, mode, highlightId, notify
       return { ...s, rows: all };
     });
     for (const n of newScenarios) onNewScenario(n);
-    if (newScenarios.length) notify(`Added to the risk database: ${newScenarios.join(", ")}`);
+    if (newScenarios.length) notify(`Added to this study and to the suggested hazards: ${newScenarios.join(", ")}`);
   };
 
   // ---- Selection of cells and lines ----
@@ -1203,7 +1210,7 @@ function ScenarioCell(props: {
           props.onCommit(e.text);
         }}
         entries={props.entries}
-        placeholder="Type, or pick from the risk database"
+        placeholder="Type a hazardous scenario"
         onBlur={commit}
         onKey={(e) => {
           if (match(km, e, "worksheet") === "ws-newline") {
@@ -1216,7 +1223,7 @@ function ScenarioCell(props: {
           return false;
         }}
       />
-      {!props.known && <span className="scenario-new" title="Not in the study's risk database">not in database</span>}
+      {!props.known && <span className="scenario-new" title="Not in this study's list of hazards">not in the list</span>}
       <span className="cell-pad" />
       <button className="group-add" tabIndex={-1} onMouseDown={(e) => e.preventDefault()} onClick={props.onNewLine} title={`New line with another scenario (${props.newLineKey})`}>
         + scenario

@@ -34,7 +34,7 @@ export const DEFAULT_MATRIX: RiskMatrix = {
   ],
 };
 
-// Starting risk database: the 250 master hazards of the TTL HAZID register, grouped by theme.
+// Suggested hazards (the starting shared database): the 250 master hazards of the TTL HAZID register, grouped by theme.
 // Codes are not part of the database: each hazard gets its code when it is used in a worksheet.
 const DEFAULT_SCENARIOS: [string, string, string][] = [
   ["Pressure and containment", "Overpressure during heat-up", "Trapped or inadequately controlled nitrogen expands as H-101 increases temperature; local pressure exceeds component rating."],
@@ -299,10 +299,6 @@ export function defaultCategories(): RiskCategory[] {
   return categories;
 }
 
-/** Deep copy with fresh ids, so a study's copy never shares ids with the database. */
-export const copyCategories = (categories: RiskCategory[]): RiskCategory[] =>
-  categories.map((c) => ({ ...c, id: uid(), scenarios: c.scenarios.map((s) => ({ ...s, id: uid() })) }));
-
 /**
  * Adds to `target` every category and scenario from `source` that it does not already have
  * (matched by name, ignoring case). Nothing is removed or overwritten.
@@ -328,7 +324,8 @@ export const DEFAULT_MODES = [
   "Abnormal / emergency",
 ];
 
-export const newStudy = (database: RiskCategory[], matrix: RiskMatrix): Study => ({
+/** A new study has no hazards: the team writes them, or picks them from the suggested ones. */
+export const newStudy = (matrix: RiskMatrix): Study => ({
   info: {
     title: "",
     facility: "",
@@ -342,7 +339,7 @@ export const newStudy = (database: RiskCategory[], matrix: RiskMatrix): Study =>
   team: [],
   nodes: [],
   rows: [],
-  categories: copyCategories(database),
+  categories: [],
   matrix: structuredClone(matrix),
   attachments: [],
   modes: [...DEFAULT_MODES],

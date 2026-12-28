@@ -1,0 +1,178 @@
+{
+ "info": {
+  "title": "",
+  "facility": "",
+  "reference": "",
+  "revision": "A",
+  "date": "2026-12-28",
+  "facilitator": "",
+  "scribe": "",
+  "scope": ""
+ },
+ "team": [],
+ "nodes": [
+  {
+   "id": "f3724e3b-3791-4014-8da5-bb9c4da112a5",
+   "name": "Node Loop",
+   "description": "",
+   "drawings": "",
+   "modes": []
+  }
+ ],
+ "rows": [
+  {
+   "id": "060cf752-ced2-4367-b3be-695e5e7583e3",
+   "nodeId": "f3724e3b-3791-4014-8da5-bb9c4da112a5",
+   "scenario": "Overpressure",
+   "mode": "",
+   "causeId": "2c66291d-7d55-4c7a-9348-e52a547fe92c",
+   "consequenceId": "",
+   "safeguardId": "",
+   "likelihood": null,
+   "severity": null,
+   "residualLikelihood": null,
+   "residualSeverity": null,
+   "recommendations": "",
+   "owner": "",
+   "status": "Open",
+   "comments": "",
+   "actionId": ""
+  }
+ ],
+ "categories": [],
+ "matrix": {
+  "likelihood": [
+   {
+    "code": "A",
+    "label": "Extremely unlikely",
+    "description": "Not expected during the facility lifetime (< 1E-4 per year)."
+   },
+   {
+    "code": "B",
+    "label": "Very unlikely",
+    "description": "Has occurred in the industry but not expected at this facility (1E-4 to 1E-3 per year)."
+   },
+   {
+    "code": "C",
+    "label": "Unlikely",
+    "description": "Could occur once during the facility lifetime (1E-3 to 1E-2 per year)."
+   },
+   {
+    "code": "D",
+    "label": "Possible",
+    "description": "Expected a few times during the facility lifetime (1E-2 to 1E-1 per year)."
+   },
+   {
+    "code": "E",
+    "label": "Likely",
+    "description": "Expected several times; has occurred at this or similar facilities (> 1E-1 per year)."
+   }
+  ],
+  "severity": [
+   {
+    "code": "1",
+    "label": "Negligible",
+    "description": "No injury. No radiological consequence beyond planned operational exposure. Negligible damage."
+   },
+   {
+    "code": "2",
+    "label": "Minor",
+    "description": "First-aid injury. Small unplanned worker dose well within limits. Minor contamination confined to a controlled area."
+   },
+   {
+    "code": "3",
+    "label": "Moderate",
+    "description": "Lost-time injury. Unplanned worker dose approaching limits or spread of contamination on site. Limited plant damage."
+   },
+   {
+    "code": "4",
+    "label": "Major",
+    "description": "Serious injury or single fatality. Worker dose exceeding statutory limits or significant on-site release. Major plant damage."
+   },
+   {
+    "code": "5",
+    "label": "Catastrophic",
+    "description": "Multiple fatalities. Off-site radiological release requiring public protective measures. Loss of the facility."
+   }
+  ],
+  "cells": [
+   [
+    "L",
+    "L",
+    "L",
+    "M",
+    "M"
+   ],
+   [
+    "L",
+    "L",
+    "M",
+    "M",
+    "H"
+   ],
+   [
+    "L",
+    "M",
+    "M",
+    "H",
+    "H"
+   ],
+   [
+    "M",
+    "M",
+    "H",
+    "H",
+    "H"
+   ],
+   [
+    "M",
+    "H",
+    "H",
+    "H",
+    "H"
+   ]
+  ],
+  "classes": [
+   {
+    "code": "L",
+    "label": "Low",
+    "color": "#d6f0de"
+   },
+   {
+    "code": "M",
+    "label": "Medium",
+    "color": "#fcecb8"
+   },
+   {
+    "code": "H",
+    "label": "High",
+    "color": "#f6c9c4"
+   }
+  ]
+ },
+ "attachments": [],
+ "modes": [
+  "Normal operation",
+  "Start-up / shutdown",
+  "Maintenance",
+  "Testing / inspection",
+  "Abnormal / emergency"
+ ],
+ "markups": [],
+ "nextAction": 1,
+ "changelog": [],
+ "versions": [],
+ "items": [
+  {
+   "id": "2c66291d-7d55-4c7a-9348-e52a547fe92c",
+   "kind": "cause",
+   "code": "CA-001",
+   "text": "Pump trip"
+  }
+ ],
+ "nextCodes": {
+  "cause": 2,
+  "consequence": 1,
+  "safeguard": 1
+ }
+}

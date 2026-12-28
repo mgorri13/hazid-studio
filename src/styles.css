@@ -170,6 +170,12 @@ input:focus, textarea:focus, select:focus { outline: 2px solid color-mix(in srgb
   display: flex; justify-content: space-between; width: 100%; padding: 10px 14px;
   border: none; background: none; cursor: pointer; font-weight: 500;
 }
+.checklist-head { display: flex; align-items: center; padding-right: 8px; }
+.checklist-head .panel-toggle { flex: 1; width: auto; }
+.checklist-head .btn { white-space: nowrap; }
+.checklist-empty { margin: 4px 0; }
+.checklist-suggested { display: flex; gap: 10px; align-items: baseline; border-top: 1px solid var(--line); padding-top: 10px; font-weight: 500; }
+.checklist-suggested .muted { font-weight: 400; font-size: 12px; }
 .checklist-groups { padding: 2px 14px 12px; display: grid; gap: 10px; }
 .checklist-group { display: grid; grid-template-columns: 170px 1fr; gap: 10px; align-items: start; }
 .checklist-cat { color: var(--muted); font-size: 12px; padding-top: 4px; }
